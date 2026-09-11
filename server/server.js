@@ -10,14 +10,16 @@ dotenv.config();
 const app=express();
 const httpServer=http.createServer(app);
 
-const io=new Server(httpServer, {
-  cors:{
-    origin:'http://localhost:3000',
-    methods:['GET', 'POST']
+const io = new Server(httpServer, {
+  cors: {
+    origin: ['http://localhost:3000', 'https://safeher.vercel.app'],
+    methods: ['GET', 'POST']
   }
 });
 
-app.use(cors());
+app.use(cors({
+  origin: ['http://localhost:3000', 'https://safeher.vercel.app']
+}));
 app.use(express.json());
 
 const authRoutes=require('./routes/authRoutes');
