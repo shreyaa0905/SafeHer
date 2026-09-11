@@ -12,13 +12,13 @@ const httpServer=http.createServer(app);
 
 const io = new Server(httpServer, {
   cors: {
-    origin: ['http://localhost:3000', 'https://safeher.vercel.app'],
+    origin: ['http://localhost:3000', 'https://safeher-safety.vercel.app'],
     methods: ['GET', 'POST']
   }
 });
 
 app.use(cors({
-  origin: ['http://localhost:3000', 'https://safeher.vercel.app']
+  origin: ['http://localhost:3000', 'https://safeher-safety.vercel.app']
 }));
 app.use(express.json());
 
