@@ -54,18 +54,22 @@ const createDotIcon = (category) =>
 
 const MapClickHandler = ({ onSelect }) => {
   useMapEvents({
-    click: (e) => onSelect(e.latlng)
+    // wrap: a map scrolled around the world gives longitudes beyond 180
+    click: (e) => onSelect(e.latlng.wrap())
   });
 
   return null;
 };
+
+// Shown until the real location is known: the whole country, not a random village.
+const INDIA = [20.5937, 78.9629];
 
 // This moves the existing Leaflet map whenever userLoc changes.
 const MapRecenter = ({ position }) => {
   const map = useMap();
 
   useEffect(() => {
-    map.setView(position, 15);
+    if (position) map.setView(position, 15);
   }, [map, position]);
 
   return null;
@@ -76,8 +80,8 @@ const DangerMap = () => {
   const [showForm, setShowForm] = useState(false);
   const [selectedLoc, setSelectedLoc] = useState(null);
 
-  // Initial fallback while the browser gets the real location.
-  const [userLoc, setUserLoc] = useState([20.5937, 78.9629]);
+  // null until the browser gives the real location.
+  const [userLoc, setUserLoc] = useState(null);
 
   const [formData, setFormData] = useState({
     category: 'harassment',
@@ -90,6 +94,7 @@ const DangerMap = () => {
   const [filter, setFilter] = useState('all');
   const [paging, setPaging] = useState({ page: 0, total: 0, hasMore: false });
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const fetchReports = useCallback(async (page = 1) => {
     try {
@@ -103,6 +108,7 @@ const DangerMap = () => {
     } catch (err) {
       setError(errorMessage(err, 'Could not load reports'));
     }
+    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -182,12 +188,13 @@ const DangerMap = () => {
       </div>
 
       {message && <div className="alert alert-success">{message}</div>}
-      {error && <div className="alert alert-error">{error}</div>}
+      {error && <div className="alert alert-error" role="alert">{error}</div>}
+      {loading && <p className="text-gray text-sm" role="status">Loading reports…</p>}
 
       <div style={styles.mapBox}>
         <MapContainer
-          center={userLoc}
-          zoom={13}
+          center={INDIA}
+          zoom={4}
           style={{ height: '100%', width: '100%' }}
         >
           <TileLayer

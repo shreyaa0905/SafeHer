@@ -9,7 +9,6 @@ import { useAuth } from '../context/AuthContext';
 import { useSos } from '../context/SosContext';
 import { updateUserLocation } from '../services/api';
 import { getPosition } from '../utils/geolocation';
-import { readJSON } from '../utils/storage';
 import PinPrompt from '../components/PinPrompt';
 import EmergencyFallback from '../components/EmergencyFallback';
 
@@ -22,23 +21,26 @@ const QUICK_ACTIONS = [
   { to: '/settings', label: 'Settings', icon: FiSettings }
 ];
 
-// Says what is actually known. "Sent" means accepted by the SMS provider.
+// Says what is actually known. "Sent" means accepted by the SMS provider,
+// "delivered" means the carrier confirmed it.
 const describeSos = (sos) => {
   const why = sos.type === 'journey' ? 'You did not confirm your arrival. ' : '';
   if (!sos.contactsTotal) return `${why}Nobody was messaged: you have no trusted contacts.`;
   if (sos.contactsPending) return `${why}Messages are being sent to your contacts.`;
-  return `${why}Alert sent to ${sos.contactsAlerted} of ${sos.contactsTotal} trusted contacts.`;
+  const delivered = sos.contactsDelivered ? ` Delivery confirmed for ${sos.contactsDelivered}.` : '';
+  const missed = (sos.contacts || []).filter((c) => c.status === 'failed').map((c) => c.name);
+  const failed = missed.length ? ` Not reached: ${missed.join(', ')}.` : '';
+  return `${why}Alert sent to ${sos.contactsAlerted} of ${sos.contactsTotal} trusted contacts.${delivered}${failed}`;
 };
 
 const Home = () => {
   const { user, logoutUser } = useAuth();
   const navigate = useNavigate();
-  const { countdown, sending, sos, problem, coords, start, stopCountdown, resend, finish } = useSos();
+  const { countdown, sending, sos, problem, coords, contactCount, start, stopCountdown, resend, finish } = useSos();
   const sosActive = Boolean(sos.active);
   const [confirm, setConfirm] = useState(null); // 'safe' | 'cancel'
   const [message, setMessage] = useState('');
   const [showAIMessage, setShowAIMessage] = useState(true);
-  const contactCount = readJSON('contacts', null)?.length;
 
   useEffect(() => {
     const aiTimer = setTimeout(() => setShowAIMessage(false), 5000);
@@ -100,7 +102,7 @@ const Home = () => {
         <p className="section-label" style={{ marginBottom: '18px' }}>Emergency</p>
 
         {problem && <div className="alert alert-error" role="alert">{problem.text}</div>}
-        {(sending || problem?.emergency) && <EmergencyFallback coords={coords} />}
+        {(sending || problem?.emergency || (sosActive && (sos.contactsFailed > 0 || !sos.contactsTotal))) && <EmergencyFallback coords={coords} />}
 
         {countdown !== null ? (
           <div style={styles.centeredCol}>
@@ -182,16 +184,18 @@ const Home = () => {
         <div style={styles.safetyContent}>
           <div style={styles.safetyTitleRow}>
             <h3 style={styles.safetyTitle}>
-              {sosActive ? 'SOS is active' : contactCount === 0 ? 'Add a trusted contact' : "You're all set"}
+              {sosActive ? 'SOS is active' : contactCount === 0 ? 'Add a trusted contact' : contactCount ? "You're all set" : 'Trusted contacts'}
             </h3>
-            {!sosActive && contactCount !== 0 && <FiCheckCircle size={17} color="#35A36B" />}
+            {!sosActive && contactCount > 0 && <FiCheckCircle size={17} color="#35A36B" />}
           </div>
           <p style={styles.safetyText}>
             {sosActive
               ? describeSos(sos)
               : contactCount === 0
                 ? 'You have no trusted contacts yet, so an SOS cannot message anyone.'
-                : 'Your trusted contacts are ready for emergencies.'}
+                : contactCount
+                  ? 'Your trusted contacts are ready for emergencies.'
+                  : 'Could not check your trusted contacts yet.'}
           </p>
           {!sosActive && (
             <Link to="/contacts" style={styles.safetyLink}>Manage contacts →</Link>

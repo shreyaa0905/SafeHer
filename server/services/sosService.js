@@ -12,6 +12,9 @@ const ApiError = require('../utils/ApiError');
 const LEASE_MS = 60 * 1000; // longest time one worker may hold an incident
 const RETRY_MS = 30 * 1000; // pause before failed messages are retried
 const MAX_DISPATCHES = 4; // first attempt plus three automatic retries
+// After each dispatch: how long to wait before every delivery check.
+const DELIVERY_CHECK_MS = [20 * 1000, 60 * 1000, 3 * 60 * 1000, 10 * 60 * 1000];
+const MAX_UNDELIVERED = 2; // a message the carrier dropped is sent one more time
 const RESEND_COOLDOWN_MS = 2 * 60 * 1000;
 const LAST_KNOWN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const NEARBY_KM = 5;
@@ -45,6 +48,7 @@ const describe = (incident) => {
       : null,
     contactsTotal: list.length,
     contactsAlerted: count('submitted'),
+    contactsDelivered: list.filter((n) => n.status === 'submitted' && n.delivery === 'delivered').length,
     contactsFailed: count('failed'),
     contactsPending: count('pending'),
     contacts: list.map((n) => ({ name: n.name, status: n.status })),
@@ -83,6 +87,8 @@ const alertNearby = async (incident, user) => {
   return reached;
 };
 
+const awaitsDelivery = (n) => n.status === 'submitted' && Boolean(n.sid) && !n.delivery;
+
 // Sends every unsent message of an incident whose lease we hold. Each result is
 // stored as soon as it is known. Database problems never stop the sending.
 const dispatch = async (incident, user, { automatic = false } = {}) => {
@@ -97,7 +103,9 @@ const dispatch = async (incident, user, { automatic = false } = {}) => {
       errorCode: result.success ? undefined : result.error,
       retryable: result.success || result.retryable !== false,
       attempts: (n.attempts || 0) + 1,
-      lastAttemptAt: new Date()
+      lastAttemptAt: new Date(),
+      sid: result.sid,
+      delivery: null
     });
     if (!persisted) return;
     await Incident.updateOne({ _id: incident._id, 'notifications._id': n._id }, {
@@ -106,7 +114,9 @@ const dispatch = async (incident, user, { automatic = false } = {}) => {
         'notifications.$.errorCode': n.errorCode || null,
         'notifications.$.retryable': n.retryable,
         'notifications.$.attempts': n.attempts,
-        'notifications.$.lastAttemptAt': n.lastAttemptAt
+        'notifications.$.lastAttemptAt': n.lastAttemptAt,
+        'notifications.$.sid': n.sid || null,
+        'notifications.$.delivery': null
       }
     }).catch(logFailure('Saving an SMS result'));
   }));
@@ -119,7 +129,9 @@ const dispatch = async (incident, user, { automatic = false } = {}) => {
         leaseUntil: new Date(0),
         lastAlertAt: new Date(),
         dispatchAttempts: attempts,
-        nextDispatchAt: retry ? new Date(Date.now() + RETRY_MS) : null
+        nextDispatchAt: retry ? new Date(Date.now() + RETRY_MS) : null,
+        deliveryChecks: 0,
+        nextDeliveryCheckAt: incident.notifications.some(awaitsDelivery) ? new Date(Date.now() + DELIVERY_CHECK_MS[0]) : null
       }
     }).catch(logFailure('Finishing an SOS dispatch'));
   }
@@ -178,7 +190,7 @@ const repeatSOS = async (existing, user, coords) => {
   const list = incident.notifications.map((n) => n.toObject());
   const known = new Set(list.map((n) => n.phone));
   list.push(...toNotifications(user.trustedContacts?.filter((c) => !known.has(c.phone))));
-  incident.set('notifications', resendAll ? list.map((n) => ({ ...n, status: 'pending' })) : list);
+  incident.set('notifications', resendAll ? list.map((n) => ({ ...n, status: 'pending', sid: null, delivery: null })) : list);
   incident.dispatchAttempts = 0;
   await incident.save().catch(logFailure('Saving a repeated SOS'));
   if (resendAll) await alertNearby(incident, user).catch(logFailure('Nearby alert'));
@@ -244,7 +256,7 @@ const notifyAll = async (contacts, send, userName) => {
 };
 
 // People who received, or may have received, the alert.
-const informed = (incident) => incident.notifications.filter((n) => n.status !== 'failed' || n.retryable);
+const informed = (incident) => incident.notifications.filter((n) => n.status !== 'failed' || n.retryable || n.reached);
 
 // Marks an incident finished and tells the contacts. Exactly one caller wins.
 const closeIncident = async (filter, status, userName) => {
@@ -318,7 +330,62 @@ const runDueDispatches = async (limit = 25) => {
   return claimed.length;
 };
 
+// Asks Twilio what became of the messages of one incident. A message the carrier
+// dropped no longer counts as sent, and is tried once more while the SOS is active.
+const checkDeliveries = async (incident) => {
+  let open = 0;
+  let resend = false;
+  let changed = false;
+  await Promise.all(incident.notifications.filter(awaitsDelivery).map(async (n) => {
+    const result = await sms.getDeliveryStatus(n.sid);
+    if (!result) {
+      open += 1;
+      return;
+    }
+    const again = !result.delivered && incident.status === 'active' && n.attempts < MAX_UNDELIVERED;
+    const set = result.delivered
+      ? { 'notifications.$.delivery': 'delivered', 'notifications.$.reached': true }
+      : {
+        'notifications.$.delivery': 'undelivered',
+        'notifications.$.status': 'failed',
+        'notifications.$.errorCode': result.error,
+        'notifications.$.retryable': again
+      };
+    // The sid in the filter makes sure a newer message is never marked by mistake.
+    const { modifiedCount } = await Incident.updateOne(
+      { _id: incident._id, notifications: { $elemMatch: { _id: n._id, sid: n.sid, status: 'submitted' } } }, { $set: set }
+    );
+    if (modifiedCount) {
+      changed = true;
+      resend = resend || again;
+    }
+  }));
+
+  const wait = DELIVERY_CHECK_MS[incident.deliveryChecks];
+  await Incident.updateOne({ _id: incident._id, deliveryChecks: incident.deliveryChecks },
+    { $set: { nextDeliveryCheckAt: open && wait ? new Date(Date.now() + wait) : null } });
+  if (resend) await Incident.updateOne({ _id: incident._id, status: 'active' }, { $set: { nextDispatchAt: new Date() } });
+  if (changed && incident.status === 'active') realtime.emitToUser(incident.user, 'sos:updated', {});
+};
+
+const runDueDeliveryChecks = async (limit = 25) => {
+  const claimed = [];
+  while (claimed.length < limit) {
+    const now = new Date();
+    const incident = await Incident.findOneAndUpdate(
+      { nextDeliveryCheckAt: { $ne: null, $lte: now } },
+      { $inc: { deliveryChecks: 1 }, $set: { nextDeliveryCheckAt: new Date(now.getTime() + LEASE_MS) } },
+      { returnDocument: 'after' }
+    ).lean();
+    if (!incident) break;
+    claimed.push(incident);
+  }
+  await Promise.all(claimed.map((incident) => checkDeliveries(incident).catch(logFailure('Checking SMS delivery'))));
+  return claimed.length;
+};
+
 module.exports = {
+  runDueDeliveryChecks,
   triggerSOS, endSOS, getStatus, getHistory, describe, runDueDispatches,
   buildIncident, chooseLocation, dispatch, closeIncident, notifyAll, isDuplicateKey,
   resetMemory: () => unsaved.clear()

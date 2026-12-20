@@ -41,6 +41,20 @@ const sendSms=async(toPhone,body)=>{
   }
 };
 
+//asks Twilio what happened to an accepted message. null means not known (yet).
+const getDeliveryStatus=async(sid)=>{
+  try {
+    const message=await getClient()?.messages(sid).fetch();
+    if (['delivered','read'].includes(message?.status)) return {delivered:true};
+    if (['undelivered','failed','canceled'].includes(message?.status)) {
+      return {delivered:false,error:String(message.errorCode||message.status)};
+    }
+  } catch (error) {
+    console.error(`SMS delivery check failed: ${error?.code||error?.status||'UNKNOWN'}`);
+  }
+  return null;
+};
+
 const formatTime=(date)=>new Date(date).toLocaleString('en-IN',{
   timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'
 })+' IST';
@@ -74,4 +88,4 @@ const sendJourneyReminder=(toPhone,destination)=>sendSms(toPhone,
 const sendResetCode=(toPhone,code)=>sendSms(toPhone,
   `SafeHer: your password reset code is ${code}. It expires in 10 minutes. Never share it with anyone.`);
 
-module.exports={sendSOSAlert,sendJourneyAlert,sendSafeAlert,sendCancelledAlert,sendJourneyReminder,sendResetCode};
+module.exports={sendSOSAlert,sendJourneyAlert,sendSafeAlert,sendCancelledAlert,sendJourneyReminder,sendResetCode,getDeliveryStatus};

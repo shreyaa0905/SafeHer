@@ -9,7 +9,7 @@ const { safeError } = require('../utils/log');
 let status = { lastRunAt: null, lastError: null };
 
 const tick = async () => {
-  const jobs = [journeys.runDueEscalations, sos.runDueDispatches, journeys.runDueReminders];
+  const jobs = [journeys.runDueEscalations, sos.runDueDispatches, journeys.runDueReminders, sos.runDueDeliveryChecks];
   const results = await Promise.allSettled(jobs.map((job) => job()));
   const failed = results.find((r) => r.status === 'rejected');
   if (failed) console.error(`Scheduler job failed: ${safeError(failed.reason)}`);

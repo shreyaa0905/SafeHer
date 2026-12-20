@@ -9,6 +9,7 @@ const realtime=require('../services/realtime');
 
 const RESET_MINUTES=10;
 const RESET_ATTEMPTS=5;
+const RESET_COOLDOWN_MS=60*1000;
 //compared when the email is unknown, so both cases take the same time
 const DUMMY_HASH=bcrypt.hashSync(crypto.randomBytes(16).toString('hex'),10);
 
@@ -53,11 +54,13 @@ const startReset=async(email)=>{
   const user=await User.findOne({email}).select('phone');
   if (!user) return;
   const code=String(crypto.randomInt(0,1e8)).padStart(8,'0');
-  await User.updateOne({_id:user._id},{$set:{
-    resetCodeHash:hashCode(user._id,code),
-    resetCodeExpires:new Date(Date.now()+RESET_MINUTES*60*1000),
-    resetCodeAttempts:0
-  }});
+  const expires=Date.now()+RESET_MINUTES*60*1000;
+  //one SMS per minute per account, whichever addresses the requests come from
+  const updated=await User.updateOne(
+    {_id:user._id,resetCodeExpires:{$not:{$gt:new Date(expires-RESET_COOLDOWN_MS)}}},
+    {$set:{resetCodeHash:hashCode(user._id,code),resetCodeExpires:new Date(expires),resetCodeAttempts:0}}
+  );
+  if (!updated.modifiedCount) return;
   await sendResetCode(user.phone,code);
 };
 

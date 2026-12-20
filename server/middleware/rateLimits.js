@@ -1,7 +1,14 @@
+const net = require('net');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 
 const MINUTE = 60 * 1000;
-const ip = (req) => ipKeyGenerator(req.ip || 'unknown');
+// Render always sits behind Cloudflare, which sets this header itself, so a visitor
+// cannot forge it there. Elsewhere it is ignored and Express works the address out.
+const clientIp = (req) => {
+  const fromCloudflare = process.env.RENDER === 'true' ? req.get('cf-connecting-ip') : null;
+  return net.isIP(fromCloudflare || '') ? fromCloudflare : req.ip;
+};
+const ip = (req) => ipKeyGenerator(clientIp(req) || 'unknown');
 const user = (req) => `user:${req.userId}`;
 const emailOf = (req) => (typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 254) : '');
 

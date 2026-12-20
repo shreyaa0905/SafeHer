@@ -53,7 +53,7 @@ const Login = () => {
             </div>
           )}
           {error && (
-            <div className="alert alert-error">
+            <div className="alert alert-error" role="alert">
               <FiAlertCircle size={14} />
               {error}
             </div>
@@ -61,12 +61,13 @@ const Login = () => {
 
           <form onSubmit={handleSubmit}>
             <div className="input-group">
-              <label className="input-label">Email</label>
+              <label className="input-label" htmlFor="email">Email</label>
               <div className="input-with-icon">
                 <FiMail size={15} className="input-icon" />
                 <input
                   className="input-field"
                   type="email"
+                  id="email"
                   name="email"
                   placeholder="you@example.com"
                   value={formData.email}
@@ -77,12 +78,13 @@ const Login = () => {
             </div>
 
             <div className="input-group">
-              <label className="input-label">Password</label>
+              <label className="input-label" htmlFor="password">Password</label>
               <div className="input-with-icon">
                 <FiLock size={15} className="input-icon" />
                 <input
                   className="input-field"
                   type="password"
+                  id="password"
                   name="password"
                   placeholder="Your password"
                   value={formData.password}

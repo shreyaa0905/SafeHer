@@ -17,7 +17,7 @@ const NearbyAlerts = () => {
     if (!token) return undefined;
     const socket = io(SERVER_URL, { auth: { token }, reconnectionDelayMax: 30000 });
     socket.on('sos:nearby', setAlert);
-    ['sos:confirmed', 'sos:ended', 'sos:cancelled'].forEach((event) => socket.on(event, refresh));
+    ['sos:confirmed', 'sos:updated', 'sos:ended', 'sos:cancelled'].forEach((event) => socket.on(event, refresh));
     return () => {
       socket.disconnect();
       setAlert(null);

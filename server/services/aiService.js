@@ -54,4 +54,4 @@ const ask = async (message, history = []) => {
   }
 };
 
-module.exports = { ask };
+module.exports = { ask, MODEL };

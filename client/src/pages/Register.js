@@ -48,7 +48,7 @@ const Register = () => {
           <p style={styles.cardSub}>Get started in seconds</p>
 
           {error && (
-            <div className="alert alert-error">
+            <div className="alert alert-error" role="alert">
               <FiAlertCircle size={14} />
               {error}
             </div>
@@ -56,12 +56,13 @@ const Register = () => {
 
           <form onSubmit={handleSubmit}>
             <div className="input-group">
-              <label className="input-label">Full name</label>
+              <label className="input-label" htmlFor="name">Full name</label>
               <div className="input-with-icon">
                 <FiUser size={15} className="input-icon" />
                 <input
                   className="input-field"
                   type="text"
+                  id="name"
                   name="name"
                   placeholder="Your full name"
                   value={formData.name}
@@ -72,12 +73,13 @@ const Register = () => {
             </div>
 
             <div className="input-group">
-              <label className="input-label">Email</label>
+              <label className="input-label" htmlFor="email">Email</label>
               <div className="input-with-icon">
                 <FiMail size={15} className="input-icon" />
                 <input
                   className="input-field"
                   type="email"
+                  id="email"
                   name="email"
                   placeholder="you@example.com"
                   value={formData.email}
@@ -88,12 +90,13 @@ const Register = () => {
             </div>
 
             <div className="input-group">
-              <label className="input-label">Phone number</label>
+              <label className="input-label" htmlFor="phone">Phone number</label>
               <div className="input-with-icon">
                 <FiPhone size={15} className="input-icon" />
                 <input
                   className="input-field"
                   type="tel"
+                  id="phone"
                   name="phone"
                   placeholder="+91 98765 43210"
                   value={formData.phone}
@@ -104,12 +107,13 @@ const Register = () => {
             </div>
 
             <div className="input-group">
-              <label className="input-label">Password</label>
+              <label className="input-label" htmlFor="password">Password</label>
               <div className="input-with-icon">
                 <FiLock size={15} className="input-icon" />
                 <input
                   className="input-field"
                   type="password"
+                  id="password"
                   name="password"
                   placeholder="At least 8 characters"
                   minLength={8}

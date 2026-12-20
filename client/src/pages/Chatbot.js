@@ -52,6 +52,7 @@ const Chatbot = () => {
   const bottomRef = useRef(null);
 
   useEffect(() => {
+    if (messages.length === 1) return; // keep the welcome text in view
     bottomRef.current?.scrollIntoView({
       behavior: 'smooth'
     });

@@ -19,9 +19,9 @@ const stub = (name, exports) => {
   require.cache[id] = { id, filename: id, loaded: true, exports };
 };
 
-const sms = { sent: [], fail: () => null, delay: 0 };
+const sms = { sent: [], fail: () => null, delay: 0, delivery: () => ({ status: 'sent' }) };
 stub('twilio', () => ({
-  messages: {
+  messages: Object.assign((sid) => ({ fetch: async () => sms.delivery(sid) }), {
     create: async (message) => {
       if (sms.delay) await new Promise((r) => setTimeout(r, sms.delay));
       const error = sms.fail(message);
@@ -29,7 +29,7 @@ stub('twilio', () => ({
       sms.sent.push(message);
       return { sid: `SM${sms.sent.length}` };
     }
-  }
+  })
 }));
 
 const ai = { calls: [], reply: () => 'Stay calm.' };
@@ -87,7 +87,7 @@ ctx.freshApp = () => {
 
 ctx.reset = async () => {
   await Promise.all(Object.values(mongoose.models).map((m) => m.deleteMany({})));
-  Object.assign(sms, { sent: [], fail: () => null, delay: 0 });
+  Object.assign(sms, { sent: [], fail: () => null, delay: 0, delivery: () => ({ status: 'sent' }) });
   Object.assign(ai, { calls: [], reply: () => 'Stay calm.' });
   sos.resetMemory();
   ctx.freshApp();

@@ -19,10 +19,12 @@ const formatLeft = (ms) => {
 const SafeJourney = () => {
   const { refresh: refreshSos } = useSos();
   const [journey, setJourney] = useState(null);
+  const [status, setStatus] = useState('loading'); // 'loading' | 'ready' | 'failed'
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [pin, setPin] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [statusError, setStatusError] = useState(''); // clears itself when the connection is back
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -33,9 +35,11 @@ const SafeJourney = () => {
     try {
       const res = await getJourneyStatus();
       setJourney(res.data.journey);
-      setError('');
+      setStatus('ready');
+      setStatusError('');
     } catch (err) {
-      setError(errorMessage(err, 'Could not load your journey status'));
+      setStatus((prev) => (prev === 'ready' ? prev : 'failed'));
+      setStatusError(errorMessage(err, 'Could not load your journey status'));
     }
   }, []);
 
@@ -138,9 +142,16 @@ const SafeJourney = () => {
       </div>
 
       {message && <div className="alert alert-success"><FiCheckCircle size={14} />{message}</div>}
-      {error && <div className="alert alert-error" role="alert">{error}</div>}
+      {(error || statusError) && <div className="alert alert-error" role="alert">{error || statusError}</div>}
 
-      {!active ? (
+      {status === 'loading' ? (
+        <p className="text-gray text-sm" role="status">Checking for an active journey…</p>
+      ) : status === 'failed' ? (
+        <div className="card">
+          <p style={styles.hint}>We could not check whether you have an active journey. In an emergency, call 112.</p>
+          <button className="btn-primary" onClick={() => { setStatusError(''); setStatus('loading'); fetchStatus(); }}>Try again</button>
+        </div>
+      ) : !active ? (
         <div className="card">
           <p className="card-title">Start a journey</p>
           <p style={styles.hint}>

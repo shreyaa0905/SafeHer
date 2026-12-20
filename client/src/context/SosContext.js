@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { triggerSOS, cancelSOS, imSafe, getSOSStatus, getContacts, errorMessage } from '../services/api';
 import { getPosition } from '../utils/geolocation';
+import { readJSON } from '../utils/storage';
 import { useAuth } from './AuthContext';
 
 const SosContext = createContext();
@@ -20,6 +21,7 @@ export const SosProvider = ({ children }) => {
   // { text, emergency }: emergency means nobody may have been alerted.
   const [problem, setProblem] = useState(null);
   const [coords, setCoords] = useState(null);
+  const [contactCount, setContactCount] = useState(null); // null: not known
 
   const timer = useRef(null);
   const busy = useRef(false);
@@ -146,7 +148,9 @@ export const SosProvider = ({ children }) => {
   useEffect(() => {
     if (!token) return undefined;
     refresh();
-    getContacts().catch((error) => console.warn('Could not refresh contacts', error.message));
+    setContactCount(readJSON('contacts', null)?.length ?? null);
+    getContacts().then((res) => setContactCount(res.data.contacts?.length ?? null))
+      .catch((error) => console.warn('Could not refresh contacts', error.message));
     const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
@@ -159,14 +163,15 @@ export const SosProvider = ({ children }) => {
     setSos({ active: false });
     setProblem(null);
     setCoords(null);
+    setContactCount(null);
   }, [token, sessionExpired, stopCountdown]);
 
   useEffect(() => () => clearInterval(timer.current), []);
 
   const value = useMemo(() => ({
-    countdown, sending, sos, problem, coords, start, stopCountdown, resend, finish, refresh,
+    countdown, sending, sos, problem, coords, contactCount, setContactCount, start, stopCountdown, resend, finish, refresh,
     dismissProblem: () => setProblem(null)
-  }), [countdown, sending, sos, problem, coords, start, stopCountdown, resend, finish, refresh]);
+  }), [countdown, sending, sos, problem, coords, contactCount, start, stopCountdown, resend, finish, refresh]);
 
   return <SosContext.Provider value={value}>{children}</SosContext.Provider>;
 };

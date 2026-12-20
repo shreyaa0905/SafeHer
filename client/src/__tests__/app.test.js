@@ -10,7 +10,7 @@ jest.mock('../services/api', () => {
   const actual = jest.requireActual('../services/api');
   const mocked = {};
   Object.keys(actual).forEach((key) => { mocked[key] = actual[key]; });
-  ['triggerSOS', 'cancelSOS', 'imSafe', 'getSOSStatus', 'getSOSHistory', 'getContacts', 'updateUserLocation', 'getSettings', 'updateSafetyPin',
+  ['triggerSOS', 'cancelSOS', 'imSafe', 'getSOSStatus', 'getSOSHistory', 'getContacts', 'deleteContact', 'updateUserLocation', 'getSettings', 'updateSafetyPin',
     'startJourney', 'arrivedSafely', 'getJourneyStatus', 'cancelJourney', 'sendMessage', 'findNearestHelp', 'forgotPassword', 'login']
     .forEach((key) => { mocked[key] = jest.fn(); });
   return mocked;
@@ -219,4 +219,51 @@ test('signed-out visitors are sent to login; unknown pages are handled', async (
 test('unknown address shows a not found page', async () => {
   await open('/nope');
   expect(screen.getByText('Page not found')).toBeInTheDocument();
+});
+
+test('home does not claim all is set while contacts are unknown or missing', async () => {
+  localStorage.removeItem('contacts');
+  api.getContacts.mockRejectedValue(offline());
+  await open();
+  expect(screen.queryByText("You're all set")).toBeNull();
+  expect(screen.getByText(/Could not check your trusted contacts/)).toBeInTheDocument();
+});
+
+test('home names contacts whose alert bounced and offers to text them', async () => {
+  api.getSOSStatus.mockResolvedValue({ data: { sosActive: true, sos: { ...summary, contactsAlerted: 1, contactsDelivered: 1, contactsFailed: 1, contacts: [{ name: 'Mum', status: 'failed' }, { name: 'Dad', status: 'submitted' }] } } });
+  await open();
+  expect(screen.getAllByText(/Delivery confirmed for 1\. Not reached: Mum\./).length).toBeGreaterThan(0);
+  expect(screen.getByText(/Text Mum/)).toBeInTheDocument();
+});
+
+test('SafeJourney never shows an empty start form when the status is unknown', async () => {
+  api.getJourneyStatus.mockRejectedValueOnce(offline());
+  await open('/journey');
+  expect(screen.queryByText('Start Journey')).toBeNull();
+  await act(async () => click('Try again'));
+  expect(screen.getByText('Start Journey')).toBeInTheDocument();
+});
+
+test('removing a contact asks first', async () => {
+  api.getContacts.mockResolvedValue({ data: { contacts: [{ _id: 'c1', name: 'Mum', phone: '+919876543210' }] } });
+  const ask = jest.spyOn(window, 'confirm').mockReturnValue(false);
+  await open('/contacts');
+  fireEvent.click(screen.getByLabelText('Remove Mum'));
+  expect(api.deleteContact).not.toHaveBeenCalled();
+  ask.mockReturnValue(true);
+  fireEvent.click(screen.getByLabelText('Remove Mum'));
+  await pass(250);
+  expect(api.deleteContact).toHaveBeenCalledWith('c1');
+});
+
+test('a brief connection problem during a journey disappears by itself', async () => {
+  const soon = (m) => new Date(Date.now() + m * 60000).toISOString();
+  const journey = { active: true, status: 'active', destination: 'Home', eta: soon(30), escalateAt: soon(35) };
+  api.getJourneyStatus.mockResolvedValueOnce({ data: { journey } }).mockRejectedValueOnce(offline()).mockResolvedValue({ data: { journey } });
+  await open('/journey');
+  await pass(30500);
+  expect(screen.getByRole('alert')).toHaveTextContent(/Could not reach/);
+  expect(screen.getByText('Journey in progress')).toBeInTheDocument();
+  await pass(30000);
+  expect(screen.queryByRole('alert')).toBeNull();
 });

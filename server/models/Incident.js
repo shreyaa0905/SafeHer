@@ -1,7 +1,8 @@
 const mongoose = require('mongoose');
 
 // One emergency, with a record of every contact we tried to reach.
-// "submitted" means Twilio accepted the message. It does not prove delivery.
+// "submitted" means Twilio accepted the message. "delivery" is filled in later, when
+// the carrier reports back. Some carriers never do, so it can stay null.
 const notificationSchema = new mongoose.Schema({
   contactId: String,
   name: String,
@@ -11,7 +12,11 @@ const notificationSchema = new mongoose.Schema({
   // false for problems a retry cannot fix, such as an invalid number.
   retryable: { type: Boolean, default: true },
   attempts: { type: Number, default: 0 },
-  lastAttemptAt: Date
+  lastAttemptAt: Date,
+  sid: String,
+  delivery: { type: String, enum: ['delivered', 'undelivered', null], default: null },
+  // true once any alert of this incident was delivered, so they are also told "safe".
+  reached: { type: Boolean, default: false }
 });
 
 const incidentSchema = new mongoose.Schema({
@@ -40,12 +45,16 @@ const incidentSchema = new mongoose.Schema({
   leaseUntil: { type: Date, default: () => new Date(0) },
   // When the scheduler should (re)try sending. null means nothing left to do.
   nextDispatchAt: { type: Date, default: null },
-  dispatchAttempts: { type: Number, default: 0 }
+  dispatchAttempts: { type: Number, default: 0 },
+  // When the scheduler should ask Twilio about delivery. null means nothing to ask.
+  nextDeliveryCheckAt: { type: Date, default: null },
+  deliveryChecks: { type: Number, default: 0 }
 });
 
 // The database itself guarantees a single active emergency per user.
 incidentSchema.index({ user: 1 }, { unique: true, partialFilterExpression: { status: 'active' } });
 incidentSchema.index({ user: 1, triggeredAt: -1 });
 incidentSchema.index({ status: 1, nextDispatchAt: 1 });
+incidentSchema.index({ nextDeliveryCheckAt: 1 });
 
 module.exports = mongoose.model('Incident', incidentSchema);

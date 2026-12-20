@@ -2,7 +2,7 @@ require('dotenv').config({quiet:true});
 const http=require('http');
 const mongoose=require('mongoose');
 const {checkEnv}=require('./config/env');
-const {connectWithRetry}=require('./config/db');
+const {connectWithRetry,ensureIndexes}=require('./config/db');
 const {safeError}=require('./utils/log');
 const createApp=require('./app');
 const createSocketServer=require('./socket');
@@ -52,10 +52,10 @@ httpServer.listen(port,()=>console.log(`Server running on port ${port}`));
 
 const start=async()=>{
   if (!await connectWithRetry(process.env.MONGO_URI,{shouldStop:()=>stopping})) return;
-  //the "one active SOS / one open journey per user" rules depend on these indexes
-  for (const model of Object.values(mongoose.models)) {
-    await model.init().catch(error=>console.error(`Index setup for ${model.modelName} failed: ${safeError(error)}`));
-  }
+  //start the scheduler first: overdue alerts must not wait for index problems
   if (!stopping) jobs=scheduler.start();
+  if (!await ensureIndexes(Object.values(mongoose.models),{shouldStop:()=>stopping})&&!stopping) {
+    console.error('WARNING: some database indexes are missing, duplicate alerts are possible');
+  }
 };
 start();

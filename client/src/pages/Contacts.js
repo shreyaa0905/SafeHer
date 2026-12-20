@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { FiArrowLeft, FiUser, FiPhone, FiTrash2, FiPlus, FiUsers } from 'react-icons/fi';
+import { useSos } from '../context/SosContext';
 import { getContacts, addContact, deleteContact, errorMessage } from '../services/api';
 
 const Contacts = () => {
+  const { setContactCount } = useSos();
   const [contacts, setContacts] = useState([]);
   const [formData, setFormData] = useState({ name: '', phone: '' });
   const [message, setMessage] = useState('');
@@ -11,15 +13,16 @@ const Contacts = () => {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => { fetchContacts(); }, []);
-
-  const fetchContacts = async () => {
+  const fetchContacts = useCallback(async () => {
     try {
       const res = await getContacts();
       setContacts(res.data.contacts);
+      setContactCount(res.data.contacts.length);
     } catch (err) { setError(errorMessage(err, 'Failed to load contacts')); }
     setLoading(false);
-  };
+  }, [setContactCount]);
+
+  useEffect(() => { fetchContacts(); }, [fetchContacts]);
 
   const handleAdd = async (e) => {
     e.preventDefault();
@@ -38,7 +41,9 @@ const Contacts = () => {
     setBusy(false);
   };
 
-  const handleDelete = async (id) => {
+  const handleDelete = async ({ _id: id, name }) => {
+    // One wrong tap must not silently remove someone from emergency alerts
+    if (!window.confirm(`Remove ${name}? They will no longer get your emergency alerts.`)) return;
     setError('');
     try {
       await deleteContact(id);
@@ -64,14 +69,15 @@ const Contacts = () => {
       <div className="card">
         <p className="card-title">Add a contact</p>
         {message && <div className="alert alert-success">{message}</div>}
-        {error && <div className="alert alert-error">{error}</div>}
+        {error && <div className="alert alert-error" role="alert">{error}</div>}
         <form onSubmit={handleAdd}>
           <div className="input-group">
-            <label className="input-label">Name</label>
+            <label className="input-label" htmlFor="contact-name">Name</label>
             <div className="input-with-icon">
               <FiUser size={15} className="input-icon" />
               <input
                 className="input-field"
+                id="contact-name"
                 type="text"
                 placeholder="Contact name"
                 value={formData.name}
@@ -81,11 +87,12 @@ const Contacts = () => {
             </div>
           </div>
           <div className="input-group">
-            <label className="input-label">Phone number</label>
+            <label className="input-label" htmlFor="contact-phone">Phone number</label>
             <div className="input-with-icon">
               <FiPhone size={15} className="input-icon" />
               <input
                 className="input-field"
+                id="contact-phone"
                 type="tel"
                 placeholder="+91 98765 43210"
                 value={formData.phone}
@@ -126,9 +133,10 @@ const Contacts = () => {
               <p style={styles.contactPhone}>{contact.phone}</p>
             </div>
             <button
-              onClick={() => handleDelete(contact._id)}
+              onClick={() => handleDelete(contact)}
               style={styles.deleteBtn}
               title="Remove contact"
+              aria-label={`Remove ${contact.name}`}
             >
               <FiTrash2 size={16} />
             </button>

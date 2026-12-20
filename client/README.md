@@ -9,7 +9,7 @@ SafeHer is a full-stack women's safety application built using the MERN stack. I
 ### 🚨 SOS Emergency System
 
 * One-tap SOS with a 5-second countdown and cancel option, which keeps running when you change page
-* Sends SMS alerts to trusted contacts using Twilio, retries failures, and reports how many were accepted
+* Sends SMS alerts to trusted contacts using Twilio, retries failures, and reports how many were accepted and confirmed delivered
 * Includes a Google Maps link to the location when the SOS was sent, or the last known location with its time
 * Calling off an SOS needs a safety PIN or the account password, and contacts are told
 * If the server cannot be reached, shows 112 and ready-made texts sent from the phone itself
@@ -155,6 +155,8 @@ cd client && npm test -- --watchAll=false
 
 The tests never send messages and never read `.env`.
 
+To check the real services with the values in `server/.env`, run `npm run check` in `server`. It is read-only: it sends no SMS and changes no data.
+
 ---
 
 ## Deployment
@@ -162,7 +164,8 @@ The tests never send messages and never read `.env`.
 **Render (backend, root directory `server`)**
 
 * Build `npm ci --omit=dev`, start `npm start`, health check path `/health`
-* Set every variable from `server/.env.example`, with `NODE_ENV=production`
+* Set every variable from `server/.env.example` except `PORT`, which Render provides, with `NODE_ENV=production`
+* Set `NODE_VERSION=22`
 * Use an instance that never sleeps. Safe Journey alerts cannot be sent while the server is asleep.
 * Point an uptime monitor at `/health/ready`. It checks the database and the alert scheduler.
 
@@ -170,6 +173,13 @@ The tests never send messages and never read `.env`.
 
 * Set `REACT_APP_API_URL` to the backend address, without `/api`
 * If the backend address changes, also update `connect-src` in `client/vercel.json`
+
+---
+
+**Before relying on it**
+
+* A Twilio **trial** account can only text phone numbers verified in the Twilio console. Other trusted contacts are never reached until the account is upgraded.
+* A free MongoDB Atlas cluster pauses after a period without connections. Its hostname then stops resolving until it is resumed in Atlas.
 
 ---
 
