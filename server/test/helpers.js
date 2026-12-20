@@ -35,12 +35,12 @@ stub('twilio', () => ({
 const ai = { calls: [], reply: () => 'Stay calm.' };
 stub('@google/generative-ai', {
   GoogleGenerativeAI: class {
-    getGenerativeModel() {
+    getGenerativeModel({ model }) {
       return {
         startChat: ({ history }) => ({
           sendMessage: async (message) => {
-            ai.calls.push({ message, history });
-            const text = await ai.reply(message);
+            ai.calls.push({ message, history, model });
+            const text = await ai.reply(message, model);
             return { response: { text: () => text } };
           }
         })

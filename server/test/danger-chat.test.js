@@ -155,3 +155,29 @@ test('nearby help comes from map data, not the AI, and survives an outage', asyn
   assert.match(down.body.mapSearchUrl, /hospital/);
   assert.equal((await user.post('/chat/findhelp', { helpType: 'hospital' })).status, 400);
 });
+
+test('an overloaded AI model falls back to the second one', async () => {
+  const user = await t.newUser({ contacts: 0 });
+  t.ai.reply = (message, model) => {
+    if (!/lite/.test(model)) throw new Error('503 high demand');
+    return 'Call 112.';
+  };
+  const res = await user.post('/chat/message', { message: 'help' });
+  assert.deepEqual([res.status, res.body.message], [200, 'Call 112.']);
+  assert.equal(t.ai.calls.length, 2);
+});
+
+test('nearby help tries a second map server, also after an incomplete answer', async (c) => {
+  const user = await t.newUser({ contacts: 0 });
+  const blocked = global.fetch;
+  c.after(() => { global.fetch = blocked; });
+  const urls = [];
+  global.fetch = async (url) => {
+    urls.push(url);
+    if (urls.length === 1) return { ok: true, json: async () => ({ elements: [], remark: 'runtime error: timed out' }) };
+    return { ok: true, json: async () => ({ elements: [{ lat: 28.61, lon: 77.2, tags: { name: 'PS' } }] }) };
+  };
+  const res = await user.post('/chat/findhelp', { ...t.DELHI, helpType: 'police station' });
+  assert.deepEqual([res.body.available, res.body.places[0].name], [true, 'PS']);
+  assert.equal(new Set(urls).size, 2);
+});
