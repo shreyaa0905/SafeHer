@@ -15,6 +15,8 @@ const notificationSchema = new mongoose.Schema({
   lastAttemptAt: Date,
   sid: String,
   delivery: { type: String, enum: ['delivered', 'undelivered', null], default: null },
+  // How often the carrier dropped this alert after Twilio had accepted it.
+  bounces: { type: Number, default: 0 },
   // true once any alert of this incident was delivered, so they are also told "safe".
   reached: { type: Boolean, default: false }
 });

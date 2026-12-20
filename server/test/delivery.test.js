@@ -131,3 +131,19 @@ test('connection problems are explained without naming the host', () => {
   assert.match(db.explain(Object.assign(new Error('Could not connect to any servers'), { name: 'MongooseServerSelectionError' })), /IP access list/);
   assert.doesNotMatch(require('../utils/log').safeError(dns), /cluster0/);
 });
+
+test('a bounced alert is resent even when its first attempt had failed to send', async () => {
+  const user = await t.newUser({ contacts: 1 });
+  t.sms.fail = () => ({ status: 500 });
+  await user.post('/sos/trigger', t.DELHI);
+  t.sms.fail = () => null;
+  await Incident.updateMany({}, { nextDispatchAt: new Date(0), leaseUntil: new Date(0) });
+  await sos.runDueDispatches();
+  assert.equal(t.sms.sent.length, 1);
+  t.sms.delivery = () => ({ status: 'undelivered' });
+  for (let i = 0; i < 3; i += 1) {
+    await check();
+    await sos.runDueDispatches();
+  }
+  assert.equal(t.sms.sent.length, 2, 'once more, and only once');
+});

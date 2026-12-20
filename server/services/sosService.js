@@ -14,7 +14,7 @@ const RETRY_MS = 30 * 1000; // pause before failed messages are retried
 const MAX_DISPATCHES = 4; // first attempt plus three automatic retries
 // After each dispatch: how long to wait before every delivery check.
 const DELIVERY_CHECK_MS = [20 * 1000, 60 * 1000, 3 * 60 * 1000, 10 * 60 * 1000];
-const MAX_UNDELIVERED = 2; // a message the carrier dropped is sent one more time
+const MAX_BOUNCES = 1; // a message the carrier dropped is sent one more time
 const RESEND_COOLDOWN_MS = 2 * 60 * 1000;
 const LAST_KNOWN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const NEARBY_KM = 5;
@@ -190,7 +190,7 @@ const repeatSOS = async (existing, user, coords) => {
   const list = incident.notifications.map((n) => n.toObject());
   const known = new Set(list.map((n) => n.phone));
   list.push(...toNotifications(user.trustedContacts?.filter((c) => !known.has(c.phone))));
-  incident.set('notifications', resendAll ? list.map((n) => ({ ...n, status: 'pending', sid: null, delivery: null })) : list);
+  incident.set('notifications', resendAll ? list.map((n) => ({ ...n, status: 'pending', sid: null, delivery: null, bounces: 0 })) : list);
   incident.dispatchAttempts = 0;
   await incident.save().catch(logFailure('Saving a repeated SOS'));
   if (resendAll) await alertNearby(incident, user).catch(logFailure('Nearby alert'));
@@ -342,14 +342,15 @@ const checkDeliveries = async (incident) => {
       open += 1;
       return;
     }
-    const again = !result.delivered && incident.status === 'active' && n.attempts < MAX_UNDELIVERED;
+    const again = !result.delivered && incident.status === 'active' && (n.bounces || 0) < MAX_BOUNCES;
     const set = result.delivered
       ? { 'notifications.$.delivery': 'delivered', 'notifications.$.reached': true }
       : {
         'notifications.$.delivery': 'undelivered',
         'notifications.$.status': 'failed',
         'notifications.$.errorCode': result.error,
-        'notifications.$.retryable': again
+        'notifications.$.retryable': again,
+        'notifications.$.bounces': (n.bounces || 0) + 1
       };
     // The sid in the filter makes sure a newer message is never marked by mistake.
     const { modifiedCount } = await Incident.updateOne(
