@@ -1,21 +1,51 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { FiArrowLeft, FiPhone, FiPhoneOff, FiPhoneCall, FiInfo } from 'react-icons/fi';
-import { initiateFakeCall } from '../services/api';
+import { createRingtone } from '../utils/ringtone';
 
 const FakeCall = () => {
-  const [callerName, setCallerName] = useState('Mom');
+  const [callerInput, setCallerInput] = useState('Mom');
   const [delay, setDelay] = useState(5);
-  const [calling, setCalling] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(null);
   const [incoming, setIncoming] = useState(false);
   const [answered, setAnswered] = useState(false);
+  const timerRef = useRef(null);
+  const ringtoneRef = useRef(null);
 
-  const handleInitiate = async () => {
-    try {
-      await initiateFakeCall({ callerName, delaySeconds: delay });
-      setCalling(true);
-      setTimeout(() => { setCalling(false); setIncoming(true); }, delay * 1000);
-    } catch { }
+  const calling = secondsLeft !== null;
+  const callerName = callerInput.trim() || 'Mom';
+
+  // Leaving the page stops the countdown and the ringing
+  useEffect(() => () => {
+    clearInterval(timerRef.current);
+    ringtoneRef.current?.stop();
+  }, []);
+
+  // Runs on the phone only, so it also works without a connection
+  const handleInitiate = () => {
+    // Browsers only allow sound that was prepared during a tap
+    ringtoneRef.current = createRingtone();
+    const endsAt = Date.now() + delay * 1000;
+    clearInterval(timerRef.current);
+    setSecondsLeft(delay);
+    timerRef.current = setInterval(() => {
+      const left = Math.ceil((endsAt - Date.now()) / 1000);
+      if (left > 0) {
+        setSecondsLeft(left);
+        return;
+      }
+      clearInterval(timerRef.current);
+      setSecondsLeft(null);
+      setIncoming(true);
+      ringtoneRef.current?.start();
+    }, 250);
+  };
+
+  const endRinging = () => {
+    clearInterval(timerRef.current);
+    ringtoneRef.current?.stop();
+    setSecondsLeft(null);
+    setIncoming(false);
   };
 
   if (answered) {
@@ -29,6 +59,7 @@ const FakeCall = () => {
           <button
             onClick={() => setAnswered(false)}
             style={styles.endBtn}
+            aria-label="End call"
           >
             <FiPhoneOff size={22} />
           </button>
@@ -47,13 +78,13 @@ const FakeCall = () => {
           <p style={styles.callerSub}>Mobile</p>
           <div style={styles.callBtns}>
             <div style={styles.callBtnWrap}>
-              <button onClick={() => setIncoming(false)} style={styles.declineBtn}>
+              <button onClick={endRinging} style={styles.declineBtn} aria-label="Decline">
                 <FiPhoneOff size={22} />
               </button>
               <p style={styles.callBtnLabel}>Decline</p>
             </div>
             <div style={styles.callBtnWrap}>
-              <button onClick={() => { setIncoming(false); setAnswered(true); }} style={styles.acceptBtn}>
+              <button onClick={() => { endRinging(); setAnswered(true); }} style={styles.acceptBtn} aria-label="Answer">
                 <FiPhone size={22} />
               </button>
               <p style={styles.callBtnLabel}>Answer</p>
@@ -86,8 +117,9 @@ const FakeCall = () => {
               className="input-field"
               type="text"
               placeholder="e.g. Mom, Sister, Friend"
-              value={callerName}
-              onChange={e => setCallerName(e.target.value)}
+              maxLength={60}
+              value={callerInput}
+              onChange={e => setCallerInput(e.target.value)}
             />
           </div>
         </div>
@@ -110,8 +142,9 @@ const FakeCall = () => {
           <div style={styles.waitRow}>
             <div style={styles.waitDot} />
             <p style={{ fontSize: 'var(--font-sm)', color: 'var(--color-accent)', fontWeight: '600' }}>
-              Call coming in {delay} seconds...
+              Call coming in {secondsLeft} seconds...
             </p>
+            <button className="btn-ghost btn-sm" onClick={endRinging}>Cancel</button>
           </div>
         ) : (
           <button onClick={handleInitiate} className="btn-primary">
@@ -124,7 +157,7 @@ const FakeCall = () => {
       <div style={styles.infoBox}>
         <FiInfo size={16} color="var(--color-gray)" style={{ flexShrink: 0, marginTop: '2px' }} />
         <p style={{ fontSize: 'var(--font-sm)', color: 'var(--color-gray)', lineHeight: '1.5' }}>
-          Set a delay, tap initiate, then put your phone away. Answer naturally when the call comes in and use it as an excuse to leave the situation.
+          Set a delay, tap initiate, then keep this page open and the screen on. Answer naturally when the call comes in and use it as an excuse to leave the situation.
         </p>
       </div>
 

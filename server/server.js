@@ -1,115 +1,61 @@
-const express=require('express');
-const mongoose=require('mongoose');
-const cors=require('cors');
-const dotenv=require('dotenv');
+require('dotenv').config({quiet:true});
 const http=require('http');
-const {Server}=require('socket.io');
+const mongoose=require('mongoose');
+const {checkEnv}=require('./config/env');
+const {connectWithRetry}=require('./config/db');
+const {safeError}=require('./utils/log');
+const createApp=require('./app');
+const createSocketServer=require('./socket');
+const scheduler=require('./services/scheduler');
 
-dotenv.config();
+const {fatal,warnings}=checkEnv();
+warnings.forEach(warning=>console.warn(`WARNING: ${warning}`));
+if (fatal.length) {
+  console.error(`Cannot start, missing environment variables: ${fatal.join(', ')}`);
+  process.exit(1);
+}
 
-const app=express();
-const httpServer=http.createServer(app);
+const httpServer=http.createServer(createApp());
+const io=createSocketServer(httpServer);
+let jobs=null;
+let stopping=false;
 
-const io = new Server(httpServer, {
-  cors: {
-    origin: ['http://localhost:3000', 'https://safeher-safety.vercel.app'],
-    methods: ['GET', 'POST']
+const shutdown=async(code)=>{
+  if (stopping) return;
+  stopping=true;
+  setTimeout(()=>process.exit(code),20000).unref();
+  try {
+    //let messages that are being sent finish; everything else is stored in MongoDB
+    await jobs?.stop();
+    await io.close();
+    await mongoose.disconnect();
+  } catch (error) {
+    console.error(`Shutdown problem: ${safeError(error)}`);
   }
+  process.exit(code);
+};
+process.on('SIGTERM',()=>shutdown(0));
+process.on('SIGINT',()=>shutdown(0));
+process.on('unhandledRejection',error=>console.error(`Unhandled rejection: ${safeError(error)}`));
+process.on('uncaughtException',error=>{
+  console.error(`Uncaught exception, restarting: ${safeError(error)}`);
+  shutdown(1);
 });
 
-app.use(cors({
-  origin: ['http://localhost:3000', 'https://safeher-safety.vercel.app']
-}));
-app.use(express.json());
-
-const authRoutes=require('./routes/authRoutes');
-const contactRoutes=require('./routes/contactRoutes');
-const sosRoutes=require('./routes/sosRoutes');
-const dangerRoutes=require('./routes/dangerRoutes');
-const journeyRoutes=require('./routes/journeyRoutes');
-const fakeCallRoutes=require('./routes/fakeCallRoutes');
-const settingsRoutes = require('./routes/settingsRoutes');
-const chatRoutes = require('./routes/chatRoutes');
-app.use('/api/auth',authRoutes);
-app.use('/api/contacts',contactRoutes);
-app.use('/api/sos',sosRoutes);
-app.use('/api/danger',dangerRoutes);
-app.use('/api/journey',journeyRoutes);
-app.use('/api/fakecall',fakeCallRoutes);
-app.use('/api/settings', settingsRoutes);
-
-app.use('/api/chat', chatRoutes);
-
-app.get('/',(req, res) => {
-  res.send('SafeHer server is running');
+//start listening first: the host sees an open port and /health explains any database problem
+const port=process.env.PORT||5000;
+httpServer.on('error',error=>{
+  console.error(`Server could not start: ${safeError(error)}`);
+  process.exit(1);
 });
-io.on('connection',(socket) => {
-  console.log('User connected:',socket.id);
+httpServer.listen(port,()=>console.log(`Server running on port ${port}`));
 
-  //user joins using their user id
-
-   socket.on('join',(userId) => {
-    socket.join(userId);
-    console.log(`User ${userId} joined their room`);
-  });
-
-  //start to show liv loc
-   socket.on('sos:start',(data) => {
-    const {userId,latitude,longitude,contactIds }=data;
-    console.log(`SOS started by ${userId} at ${latitude}, ${longitude}`);
-
-    //show to each contact
-     contactIds.forEach(contactId=>{
-      io.to(contactId).emit('sos:location',{
-        userId,
-        latitude,
-        longitude,
-        timestamp: new Date()
-      });
-    });
-  });
-
-  //update live loc
-  socket.on('location:update',(data)=>{
-    const { userId,latitude,longitude,contactIds}=data;
-contactIds.forEach(contactId=>{
-      io.to(contactId).emit('sos:location',{
-        userId,
-        latitude,
-        longitude,
-        timestamp:new Date()
-      });
-    });
-  });
-
-  //user is safe, sends this message to all contacts
-  socket.on('sos:stop',(data)=>{
-    const {userId,contactIds}=data;
-    console.log(`SOS stopped by ${userId}`);
-
-    contactIds.forEach(contactId => {
-      io.to(contactId).emit('sos:ended', {
-        userId,
-        message: 'User is now safe'
-      });
-    });
-  });
-
-  //disconnect
-  socket.on('disconnect', () => {
-    console.log('User disconnected:', socket.id);
-  });
-});
-
-//makes io acessible to routes
-app.set('io',io);
-
-//connect to mongoDB
-mongoose.connect(process.env.MONGO_URI)
-  .then(()=>{
-    console.log('MongoDB connected');
-    httpServer.listen(process.env.PORT||5000,()=>{
-      console.log(`Server running on port 5000`);
-    });
-  })
-  .catch((err) => console.log('DB Error:',err));
+const start=async()=>{
+  if (!await connectWithRetry(process.env.MONGO_URI,{shouldStop:()=>stopping})) return;
+  //the "one active SOS / one open journey per user" rules depend on these indexes
+  for (const model of Object.values(mongoose.models)) {
+    await model.init().catch(error=>console.error(`Index setup for ${model.modelName} failed: ${safeError(error)}`));
+  }
+  if (!stopping) jobs=scheduler.start();
+};
+start();

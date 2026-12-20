@@ -1,14 +1,13 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FiShield, FiMail, FiArrowLeft, FiAlertCircle } from 'react-icons/fi';
-import { forgotPassword, resetPassword } from '../services/api';
+import { FiShield, FiMail, FiAlertCircle } from 'react-icons/fi';
+import { forgotPassword, resetPassword, errorMessage } from '../services/api';
 
 const ForgotPassword = () => {
   const [step, setStep] = useState(1);
   const [email, setEmail] = useState('');
-  const [resetToken, setResetToken] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [tokenInput, setTokenInput] = useState('');
+  const [code, setCode] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -19,11 +18,10 @@ const ForgotPassword = () => {
     setError('');
     try {
       const res = await forgotPassword({ email });
-      setResetToken(res.data.resetToken);
-      setMessage('Reset token generated! In production this would be emailed to you.');
+      setMessage(res.data.message);
       setStep(2);
     } catch (err) {
-      setError(err.response?.data?.message || 'Something went wrong');
+      setError(errorMessage(err, 'Something went wrong'));
     }
     setLoading(false);
   };
@@ -33,11 +31,10 @@ const ForgotPassword = () => {
     setLoading(true);
     setError('');
     try {
-      await resetPassword({ resetToken: tokenInput, newPassword });
-      setMessage('Password reset successful!');
+      await resetPassword({ email, code, newPassword });
       setStep(3);
     } catch (err) {
-      setError(err.response?.data?.message || 'Invalid or expired token');
+      setError(errorMessage(err, 'Invalid or expired reset code'));
     }
     setLoading(false);
   };
@@ -62,7 +59,6 @@ const ForgotPassword = () => {
               <p style={styles.cardSub}>Enter your email to reset your password</p>
 
               {error && <div className="alert alert-error"><FiAlertCircle size={14} />{error}</div>}
-              {message && <div className="alert alert-success">{message}</div>}
 
               <form onSubmit={handleForgot}>
                 <div className="input-group">
@@ -80,7 +76,7 @@ const ForgotPassword = () => {
                   </div>
                 </div>
                 <button type="submit" className="btn-primary" disabled={loading}>
-                  {loading ? 'Sending...' : 'Send Reset Token'}
+                  {loading ? 'Sending...' : 'Send Reset Code'}
                 </button>
               </form>
             </>
@@ -89,25 +85,25 @@ const ForgotPassword = () => {
           {step === 2 && (
             <>
               <h2 style={styles.cardTitle}>Reset password</h2>
-              <p style={styles.cardSub}>Enter your reset token and new password</p>
+              <p style={styles.cardSub}>Enter the code and your new password</p>
 
               {error && <div className="alert alert-error"><FiAlertCircle size={14} />{error}</div>}
 
-              {/* Show token for demo purposes */}
-              <div style={styles.tokenBox}>
-                <p style={styles.tokenLabel}>Your reset token (demo):</p>
-                <p style={styles.tokenValue}>{resetToken}</p>
-              </div>
+              {message && !error && <div className="alert alert-success">{message}</div>}
 
               <form onSubmit={handleReset}>
                 <div className="input-group">
-                  <label className="input-label">Reset token</label>
+                  <label className="input-label" htmlFor="code">Reset code</label>
                   <input
+                    id="code"
                     className="input-field"
                     type="text"
-                    placeholder="Paste your reset token"
-                    value={tokenInput}
-                    onChange={e => setTokenInput(e.target.value)}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    placeholder="8 digit code from the SMS"
+                    maxLength={8}
+                    value={code}
+                    onChange={e => setCode(e.target.value.replace(/\D/g, ''))}
                     required
                   />
                 </div>
@@ -116,7 +112,9 @@ const ForgotPassword = () => {
                   <input
                     className="input-field"
                     type="password"
-                    placeholder="Enter new password"
+                    placeholder="At least 8 characters"
+                    minLength={8}
+                    autoComplete="new-password"
                     value={newPassword}
                     onChange={e => setNewPassword(e.target.value)}
                     required
@@ -195,25 +193,6 @@ const styles = {
     color: 'var(--color-gray)',
     marginBottom: 'var(--space-md)',
     marginTop: '2px'
-  },
-  tokenBox: {
-    background: 'var(--color-gray-lighter)',
-    border: '1px solid var(--color-gray-light)',
-    borderRadius: 'var(--radius-md)',
-    padding: 'var(--space-md)',
-    marginBottom: 'var(--space-md)'
-  },
-  tokenLabel: {
-    fontSize: 'var(--font-xs)',
-    color: 'var(--color-gray)',
-    marginBottom: '4px',
-    fontWeight: '600'
-  },
-  tokenValue: {
-    fontSize: 'var(--font-xs)',
-    color: 'var(--color-primary)',
-    fontWeight: '600',
-    wordBreak: 'break-all'
   },
   switchText: {
     textAlign: 'center',

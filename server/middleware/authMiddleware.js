@@ -1,20 +1,32 @@
-const jwt=require('jsonwebtoken');
+const User = require('../models/User');
+const ApiError = require('../utils/ApiError');
+const { verifyToken } = require('../utils/token');
 
-const protect=(req, res, next)=>{
+const invalid = (message) => new ApiError(401, 'SESSION_INVALID', message);
+
+// Resolves a token to a user id, or throws 401. Used by both REST and Socket.io.
+const authenticateToken = async (token) => {
+  if (!token || typeof token !== 'string') throw invalid('Please sign in');
+  let decoded;
   try {
-    const token=req.headers.authorization?.split(' ')[1];
-
-    if (!token) {
-      return res.status(401).json({message:'No token,access denied'});
-    }
-
-    const decoded = jwt.verify(token,process.env.JWT_SECRET);
-    req.userId=decoded.userId;
-    next();
-
-  }catch(error) {
-    res.status(401).json({message:'Invalid token'});
+    decoded = verifyToken(token);
+  } catch {
+    throw invalid('Your session has expired. Please sign in again.');
   }
+  const user = await User.findById(decoded.userId).select('tokenVersion').lean();
+  // Raising tokenVersion (after a password reset) ends every older session.
+  if (!user || (user.tokenVersion || 0) !== (decoded.tv || 0)) {
+    throw invalid('Your session has expired. Please sign in again.');
+  }
+  return { userId: String(decoded.userId), expiresAt: decoded.exp * 1000 };
+};
+
+const protect = async (req, res, next) => {
+  const [scheme, token] = (req.headers.authorization || '').split(' ');
+  const { userId } = await authenticateToken(scheme === 'Bearer' ? token : null);
+  req.userId = userId;
+  next();
 };
 
 module.exports = protect;
+module.exports.authenticateToken = authenticateToken;

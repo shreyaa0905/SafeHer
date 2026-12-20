@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FiShield, FiMail, FiLock, FiUser, FiPhone, FiAlertCircle } from 'react-icons/fi';
-import { register } from '../services/api';
+import { register, errorMessage } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
 const Register = () => {
@@ -24,9 +24,9 @@ const Register = () => {
       loginUser(res.data.user, res.data.token);
       navigate('/');
     } catch (err) {
-      setError(err.response?.data?.message || 'Registration failed. Please try again.');
+      setError(errorMessage(err, 'Registration failed. Please try again.'));
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   return (
@@ -111,7 +111,9 @@ const Register = () => {
                   className="input-field"
                   type="password"
                   name="password"
-                  placeholder="Create a strong password"
+                  placeholder="At least 8 characters"
+                  minLength={8}
+                  autoComplete="new-password"
                   value={formData.password}
                   onChange={handleChange}
                   required

@@ -1,16 +1,15 @@
 const express=require('express');
-const router=express.Router();
 const protect=require('../middleware/authMiddleware');
-const {
-  triggerSOS,
-  cancelSOS,
-  imSafe,
-  getSOSStatus
-}=require('../controllers/sosController');
+const {validate,secretBody}=require('../middleware/validate');
+const {triggerSOS,cancelSOS,imSafe,getSOSStatus,getSOSHistory}=require('../controllers/sosController');
 
-router.post('/trigger',protect,triggerSOS);
-router.post('/cancel',protect,cancelSOS);
-router.post('/imsafe',protect,imSafe);
-router.get('/status',protect,getSOSStatus);
-
-module.exports=router;
+module.exports=(limits)=>{
+  const router=express.Router();
+  router.use(protect);
+  router.post('/trigger',limits.sos,triggerSOS);
+  router.post('/cancel',validate(secretBody),cancelSOS);
+  router.post('/imsafe',validate(secretBody),imSafe);
+  router.get('/status',getSOSStatus);
+  router.get('/history',limits.general,getSOSHistory);
+  return router;
+};

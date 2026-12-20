@@ -1,16 +1,21 @@
 const express=require('express');
-const router=express.Router();
 const protect=require('../middleware/authMiddleware');
-const {
-  startJourney,
-  arrivedSafely,
-  getJourneyStatus,
-  cancelJourney
-}=require('../controllers/journeyController');
+const {z,validate,text,integer,pin,secretBody}=require('../middleware/validate');
+const {startJourney,arrivedSafely,getJourneyStatus,cancelJourney}=require('../controllers/journeyController');
 
-router.post('/start',protect,startJourney);
-router.post('/arrived',protect,arrivedSafely);
-router.get('/status',protect,getJourneyStatus);
-router.post('/cancel',protect,cancelJourney);
+const journey=z.object({
+  destination:text('Destination',100),
+  //accepts 30 or "30", always gives the controller a number
+  etaMinutes:integer('ETA in minutes',1,1440),
+  safePin:pin
+});
 
-module.exports=router;
+module.exports=(limits)=>{
+  const router=express.Router();
+  router.use(protect);
+  router.post('/start',limits.journeys,validate(journey),startJourney);
+  router.post('/arrived',validate(secretBody),arrivedSafely);
+  router.get('/status',limits.general,getJourneyStatus);
+  router.post('/cancel',validate(secretBody),cancelJourney);
+  return router;
+};

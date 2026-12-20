@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FiShield, FiMail, FiLock, FiAlertCircle } from 'react-icons/fi';
-import { login } from '../services/api';
+import { login, errorMessage } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
 const Login = () => {
   const [formData, setFormData] = useState({ email: '', password: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const { loginUser } = useAuth();
+  const { loginUser, sessionExpired } = useAuth();
   const navigate = useNavigate();
 
   const handleChange = (e) => {
@@ -24,9 +24,9 @@ const Login = () => {
       loginUser(res.data.user, res.data.token);
       navigate('/');
     } catch (err) {
-      setError(err.response?.data?.message || 'Login failed. Please try again.');
+      setError(errorMessage(err, 'Login failed. Please try again.'));
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   return (
@@ -47,6 +47,11 @@ const Login = () => {
           <h2 style={styles.cardTitle}>Sign in</h2>
           <p style={styles.cardSub}>Welcome back</p>
 
+          {sessionExpired && !error && (
+            <div className="alert alert-error" role="alert">
+              <span>Your session has expired. Please sign in again. In an emergency, <a href="tel:112">call 112</a>.</span>
+            </div>
+          )}
           {error && (
             <div className="alert alert-error">
               <FiAlertCircle size={14} />

@@ -1,122 +1,56 @@
-const {GoogleGenerativeAI}=require('@google/generative-ai');
+const ChatSession=require('../models/ChatSession');
+const ApiError=require('../utils/ApiError');
+const ai=require('../services/aiService');
+const {findPlaces}=require('../services/placesService');
 
-const genAI=new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+const MAX_MESSAGES=20; //10 questions with their answers
 
-const SYSTEM_PROMPT=`You are SafeHer AI, a personal safety assistant for women in India.
-Your job is to:
-1. Answer safety related questions
-2. Provide emergency advice
-3. Help find nearest police stations,hospitals,or safe places
-4. Suggest safe routes and precautions
-5. Provide calming support in stressful situations
-
-Always be calm,clear,concise and action oriented.
-
-If someone is in immediate danger always tell them to:
-1. Call 112 immediately
-2. Trigger SOS in the app
-3. Share location with trusted contacts
-
-Important emergency numbers for India:
-- Police: 100
-- Ambulance: 108
-- All in one: 112
-- Women helpline: 1091
-
-You are NOT a replacement for emergency services.`;
-
-//Chat with AI
-const chat=async (req,res)=>{
-  try {
-    const {message,conversationHistory}=req.body;
-
-    if (!message) {
-      return res.status(400).json({message:'Message is required'});
-    }
-
-    const model=genAI.getGenerativeModel({
-      model:'gemini-3.6-flash',
-      systemInstruction:SYSTEM_PROMPT
-    });
-
-    const history=(conversationHistory||[]).map(msg=>({
-      role:msg.role==='assistant'?'model':'user',
-      parts:[{text:msg.content}]
-    }));
-
-    const chatSession=model.startChat({history});
-    const result=await chatSession.sendMessage(message);
-    const assistantMessage=result.response.text();
-
-    const updatedHistory=[
-      ...(conversationHistory||[]),
-      {role:'user',content:message},
-      {role:'assistant',content:assistantMessage}
-    ];
-
-    res.status(200).json({
-      message:assistantMessage,
-      conversationHistory:updatedHistory
-    });
-
-  } catch (error) {
-    console.log('CHAT ERROR:', error.message);
-    res.status(500).json({message:'Server error',error:error.message});
+//Chat with AI. Earlier messages come from our database, never from the request.
+const chat=async(req,res)=>{
+  const {message,conversationId}=req.valid.body;
+  const session=conversationId?await ChatSession.findOne({_id:conversationId,user:req.userId}).lean():null;
+  if (conversationId&&!session) {
+    throw new ApiError(404,'CONVERSATION_NOT_FOUND','This conversation has expired. Please start a new one.');
   }
+  const answer=await ai.ask(message,session?.messages);
+  const messages=[{role:'user',content:message},{role:'assistant',content:answer}];
+  let id=session?._id;
+  if (id) {
+    await ChatSession.updateOne({_id:id,user:req.userId},{
+      $push:{messages:{$each:messages,$slice:-MAX_MESSAGES}},$set:{updatedAt:new Date()}
+    });
+  } else {
+    ({_id:id}=await ChatSession.create({user:req.userId,messages}));
+  }
+  res.status(200).json({message:answer,conversationId:id});
 };
 
-const getSafetyTips=async (req,res)=>{
-  try {
-    const {situation}=req.query;
-
-    const model=genAI.getGenerativeModel({
-      model:'gemini-3.6-flash',
-      systemInstruction:SYSTEM_PROMPT
-    });
-
-    const result=await model.generateContent(
-      `Give me 5 quick safety tips for this situation: ${situation||'walking alone at night'}. Keep each tip under 2 sentences. Format as a numbered list.`
-    );
-
-    res.status(200).json({
-      situation:situation||'walking alone at night',
-      tips:result.response.text()
-    });
-
-  } catch(error) {
-    console.log('TIPS ERROR:', error.message);
-    res.status(500).json({message:'Server error',error:error.message});
-  }
+const deleteConversation=async(req,res)=>{
+  await ChatSession.deleteOne({_id:req.valid.params.id,user:req.userId});
+  res.json({message:'Conversation deleted'});
 };
 
-const findNearestHelp=async (req,res)=>{
-  try {
-    const {latitude,longitude,helpType}=req.body;
-
-    const model=genAI.getGenerativeModel({
-      model:'gemini-3.6-flash',
-      systemInstruction:SYSTEM_PROMPT
-    });
-
-    const result=await model.generateContent(
-      `I am at coordinates ${latitude}, ${longitude} in India. I need to find the nearest ${helpType||'police station'}. Give me practical advice on what to do right now and how to get help quickly.`
-    );
-
-    res.status(200).json({
-      helpType:helpType||'police station',
-      advice:result.response.text(),
-      emergencyNumbers:{
-        police:'100',
-        ambulance:'108',
-        allInOne:'112',
-        womenHelpline:'1091'
-      }
-    });
-
-  } catch (error){
-    console.log('HELP ERROR:', error.message);
-    res.status(500).json({message:'Server error',error:error.message});
-  }
+const getSafetyTips=async(req,res)=>{
+  const {situation}=req.valid.query;
+  const tips=await ai.ask(
+    `Give me 5 quick safety tips for this situation: ${situation}. Keep each tip under 2 sentences. Format as a numbered list.`);
+  res.status(200).json({situation,tips});
 };
 
-module.exports={chat,getSafetyTips,findNearestHelp};
+//real places from map data, with a map search as backup
+const findNearestHelp=async(req,res)=>{
+  const {latitude,longitude,helpType}=req.valid.body;
+  const {places,available}=await findPlaces({latitude,longitude},helpType);
+  res.status(200).json({
+    helpType,
+    places,
+    available,
+    advice:places.length
+      ?'If you are in danger call 112 now, and stay in a busy, well lit place. Call ahead if you can: map data may be out of date.'
+      :'No verified places found here. If you are in danger call 112 now. You can also search on the map.',
+    mapSearchUrl:`https://www.google.com/maps/search/${encodeURIComponent(helpType)}/@${latitude},${longitude},14z`,
+    emergencyNumbers:{police:'100',ambulance:'108',allInOne:'112',womenHelpline:'1091'}
+  });
+};
+
+module.exports={chat,deleteConversation,getSafetyTips,findNearestHelp};

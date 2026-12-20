@@ -1,22 +1,7 @@
-//Initiate fake call
-const initiateFakeCall=async (req,res)=>{
-  try {
-    const {callerName,delaySeconds}=req.body;
-
-    // In the frontend this will trigger a fake incoming call UI
-    // after the specified delay
-    res.status(200).json({
-      message:'Fake call initiated',
-      fakeCall:{
-        callerName:callerName||'Mom',
-        delaySeconds:delaySeconds|| 5,
-        triggeredAt:new Date()
-      }
-    });
-
-  } catch (error){
-    res.status(500).json({message:'Server error',error:error.message});
-  }
+//The call itself runs on the phone, so it works offline. This endpoint is kept for API compatibility.
+const initiateFakeCall=(req,res)=>{
+  const {callerName,delaySeconds}=req.valid.body;
+  res.status(200).json({message:'Fake call initiated',fakeCall:{callerName,delaySeconds,triggeredAt:new Date()}});
 };
 
 module.exports={initiateFakeCall};

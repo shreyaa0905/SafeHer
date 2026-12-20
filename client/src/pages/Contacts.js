@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { FiArrowLeft, FiUser, FiPhone, FiTrash2, FiPlus, FiUsers } from 'react-icons/fi';
-import { getContacts, addContact, deleteContact } from '../services/api';
+import { getContacts, addContact, deleteContact, errorMessage } from '../services/api';
 
 const Contacts = () => {
   const [contacts, setContacts] = useState([]);
   const [formData, setFormData] = useState({ name: '', phone: '' });
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => { fetchContacts(); }, []);
 
@@ -15,12 +17,15 @@ const Contacts = () => {
     try {
       const res = await getContacts();
       setContacts(res.data.contacts);
-    } catch { setError('Failed to load contacts'); }
+    } catch (err) { setError(errorMessage(err, 'Failed to load contacts')); }
+    setLoading(false);
   };
 
   const handleAdd = async (e) => {
     e.preventDefault();
+    if (busy) return;
     setError('');
+    setBusy(true);
     try {
       await addContact(formData);
       setMessage('Contact added successfully');
@@ -28,19 +33,21 @@ const Contacts = () => {
       fetchContacts();
       setTimeout(() => setMessage(''), 3000);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to add contact');
+      setError(errorMessage(err, 'Failed to add contact'));
     }
+    setBusy(false);
   };
 
   const handleDelete = async (id) => {
+    setError('');
     try {
       await deleteContact(id);
       fetchContacts();
-    } catch { setError('Failed to delete'); }
+    } catch (err) { setError(errorMessage(err, 'Failed to delete')); }
   };
 
   return (
-    <div className="page">
+    <div className="page" style={{ paddingBottom: '90px' }}>
 
       {/* Header */}
       <div className="page-header">
@@ -87,7 +94,7 @@ const Contacts = () => {
               />
             </div>
           </div>
-          <button type="submit" className="btn-primary">
+          <button type="submit" className="btn-primary" disabled={busy}>
             <FiPlus size={16} />
             Add Contact
           </button>
@@ -100,7 +107,9 @@ const Contacts = () => {
         <span style={styles.badge}>{contacts.length}</span>
       </div>
 
-      {contacts.length === 0 ? (
+      {loading ? (
+        <p className="text-gray text-sm">Loading…</p>
+      ) : contacts.length === 0 ? (
         <div className="empty-state">
           <FiUsers size={40} />
           <p>No contacts yet</p>

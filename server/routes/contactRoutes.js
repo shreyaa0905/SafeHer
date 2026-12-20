@@ -1,14 +1,13 @@
 const express=require('express');
-const router=express.Router();
 const protect=require('../middleware/authMiddleware');
-const {
-  addContact,
-  getContacts,
-  deleteContact
-}=require('../controllers/contactController');
+const {z,validate,personName,phone,idParam}=require('../middleware/validate');
+const {addContact,getContacts,deleteContact}=require('../controllers/contactController');
 
-router.post('/add', protect, addContact);
-router.get('/', protect, getContacts);
-router.delete('/:id', protect, deleteContact);
-
-module.exports = router;
+module.exports=(limits)=>{
+  const router=express.Router();
+  router.use(protect);
+  router.post('/add',limits.contacts,validate(z.object({name:personName,phone})),addContact);
+  router.get('/',limits.general,getContacts);
+  router.delete('/:id',limits.contacts,idParam,deleteContact);
+  return router;
+};

@@ -1,21 +1,21 @@
 # SafeHer 🛡️
 
-SafeHer is a full-stack women's safety application built using the MERN stack. It includes an SOS system, trusted contacts, live location sharing, a community danger map, Safe Journey tracking, a fake call feature, and an AI safety chatbot.
+SafeHer is a full-stack women's safety application built using the MERN stack. It includes an SOS system, trusted contacts, a community danger map, Safe Journey tracking, a fake call feature, and an AI safety chatbot.
+
+> SafeHer does not replace emergency services. Text messages can be delayed or fail. In danger, call **112**.
 
 ## Features
 
 ### 🚨 SOS Emergency System
 
-* One-tap SOS with a 5-second countdown and cancel option
-* Sends SMS alerts to trusted contacts using Twilio
-* Shares the user's current location through a Google Maps link
-* Alerts nearby SafeHer users within a 5km radius using Socket.io
+* One-tap SOS with a 5-second countdown and cancel option, which keeps running when you change page
+* Sends SMS alerts to trusted contacts using Twilio, retries failures, and reports how many were accepted
+* Includes a Google Maps link to the location when the SOS was sent, or the last known location with its time
+* Calling off an SOS needs a safety PIN or the account password, and contacts are told
+* If the server cannot be reached, shows 112 and ready-made texts sent from the phone itself
+* Optional: alerts SafeHer users within 5km who have the app open, with an approximate location
 
-### 📍 Live Location Sharing
-
-* Shares the user's location in real time using Socket.io
-* Location sharing continues until the user selects "I'm Safe"
-* Trusted contacts can receive location updates without using the app
+Contacts receive a location link, not a continuously updating live position.
 
 ### 👥 Trusted Contacts
 
@@ -29,7 +29,7 @@ SafeHer is a full-stack women's safety application built using the MERN stack. I
 * Users can report unsafe areas
 * Reports can be categorized and filtered
 * Users can upvote reports
-* Shows reported areas and related statistics
+* Reports are anonymous, and each user can upvote a report once
 
 ### 🚗 Safe Journey
 
@@ -37,7 +37,8 @@ SafeHer is a full-stack women's safety application built using the MERN stack. I
 * Uses a 4-digit PIN to confirm arrival
 * Sends an SMS reminder if the user has not confirmed arrival by the ETA
 * Triggers an SOS after a 5-minute grace period if arrival is not confirmed
-* PIN is stored in hashed form
+* Deadlines are stored in MongoDB, so they survive server restarts
+* The PIN is stored in hashed form and is also needed to cancel
 
 ### 📞 Fake Call
 
@@ -51,13 +52,13 @@ SafeHer is a full-stack women's safety application built using the MERN stack. I
 * Uses Google Gemini AI
 * Answers safety-related questions
 * Provides safety tips based on the situation
-* Can find nearby police stations and hospitals
+* Finds nearby police stations and hospitals with OpenStreetMap data (not AI)
 * Provides basic emergency guidance
 
 ### ⚙️ Privacy Settings
 
 * Enable or disable nearby user alerts
-* Control who receives SOS alerts
+* Set a safety PIN and see recent SOS alerts
 * Quick access to emergency numbers
 
 ---
@@ -88,7 +89,7 @@ SafeHer is a full-stack women's safety application built using the MERN stack. I
 
 ### Prerequisites
 
-* Node.js
+* Node.js 22 or newer
 * MongoDB Atlas account
 * Twilio account
 * Google Gemini API key
@@ -109,23 +110,7 @@ cd server
 npm install
 ```
 
-Create a `.env` file inside the `server` folder:
-
-```env
-PORT=5000
-
-MONGO_URI=your_mongodb_connection_string
-
-JWT_SECRET=your_jwt_secret
-
-TWILIO_ACCOUNT_SID=your_twilio_sid
-
-TWILIO_AUTH_TOKEN=your_twilio_token
-
-TWILIO_PHONE_NUMBER=your_twilio_number
-
-GEMINI_API_KEY=your_gemini_key
-```
+Copy `server/.env.example` to `server/.env` and fill in the values.
 
 Run the backend:
 
@@ -144,7 +129,7 @@ npm install
 Create a `.env` file inside the `client` folder:
 
 ```env
-REACT_APP_API_URL=http://localhost:5000/api
+REACT_APP_API_URL=http://localhost:5000
 ```
 
 Run the frontend:
@@ -161,70 +146,66 @@ http://localhost:3000
 
 ---
 
+## Tests
+
+```bash
+cd server && npm test        # real temporary MongoDB, simulated Twilio and Gemini
+cd client && npm test -- --watchAll=false
+```
+
+The tests never send messages and never read `.env`.
+
+---
+
+## Deployment
+
+**Render (backend, root directory `server`)**
+
+* Build `npm ci --omit=dev`, start `npm start`, health check path `/health`
+* Set every variable from `server/.env.example`, with `NODE_ENV=production`
+* Use an instance that never sleeps. Safe Journey alerts cannot be sent while the server is asleep.
+* Point an uptime monitor at `/health/ready`. It checks the database and the alert scheduler.
+
+**Vercel (frontend, root directory `client`)**
+
+* Set `REACT_APP_API_URL` to the backend address, without `/api`
+* If the backend address changes, also update `connect-src` in `client/vercel.json`
+
+---
+
 ## Project Structure
 
 ```text
 safeher/
-│
-├── client/
-│   ├── src/
-│   │   ├── components/
-│   │   │   └── EmergencyBar.js
-│   │   ├── context/
-│   │   │   └── AuthContext.js
-│   │   ├── pages/
-│   │   │   ├── Login.js
-│   │   │   ├── Register.js
-│   │   │   ├── Home.js
-│   │   │   ├── Contacts.js
-│   │   │   ├── DangerMap.js
-│   │   │   ├── SafeJourney.js
-│   │   │   ├── FakeCall.js
-│   │   │   ├── Chatbot.js
-│   │   │   └── Settings.js
-│   │   ├── services/
-│   │   │   └── api.js
-│   │   └── utils/
-│   └── package.json
-│
+├── client/src/
+│   ├── components/   SOS overlay, PIN prompt, offline fallback, safe Markdown
+│   ├── context/      AuthContext (session), SosContext (countdown, sending, status)
+│   ├── pages/
+│   ├── services/     api.js
+│   └── utils/
 └── server/
-    ├── config/
-    │   └── smsService.js
-    ├── controllers/
-    │   ├── authController.js
-    │   ├── contactController.js
-    │   ├── sosController.js
-    │   ├── dangerController.js
-    │   ├── journeyController.js
-    │   ├── fakeCallController.js
-    │   ├── chatController.js
-    │   └── settingsController.js
-    ├── middleware/
-    │   └── authMiddleware.js
-    ├── models/
-    │   ├── User.js
-    │   └── DangerReport.js
-    ├── routes/
-    │   ├── authRoutes.js
-    │   ├── contactRoutes.js
-    │   ├── sosRoutes.js
-    │   ├── dangerRoutes.js
-    │   ├── journeyRoutes.js
-    │   ├── fakeCallRoutes.js
-    │   ├── chatRoutes.js
-    │   └── settingsRoutes.js
-    ├── utils/
-    │   └── distance.js
-    └── server.js
+    ├── server.js     start-up and shutdown
+    ├── app.js        Express app
+    ├── socket.js     authenticated Socket.io
+    ├── config/       environment, database, SMS
+    ├── middleware/   login, validation, rate limits, errors
+    ├── models/       User, Incident, Journey, DangerReport, ChatSession
+    ├── routes/  controllers/
+    ├── services/     SOS, journeys, scheduler, PIN checks, AI, places
+    └── test/
 ```
 
 ---
 
 ## Key Technical Decisions
 
-### Socket.io for Live Location
+### Socket.io for Nearby Alerts
 
-Socket.io provides a persistent bidirectional connection, which makes it suitable for sending real-time location updates without repeatedly polling the server.
+Socket.io pushes alerts to users who have the app open. Each connection is authenticated, the server decides which events a user receives, and no events are accepted from clients.
+
+### Database-backed Scheduling
+
+Journey deadlines and unsent alerts are stored in MongoDB and claimed atomically, so a restart does not lose them.
 
 ### bcrypt for PIN Hashing
 

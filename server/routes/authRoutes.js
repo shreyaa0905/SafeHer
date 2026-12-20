@@ -1,25 +1,17 @@
-const express = require('express');
-const router = express.Router();
-const { register, login, forgotPassword, resetPassword } = require('../controllers/authController');
-const protect = require('../middleware/authMiddleware');
-const User = require('../models/User');
+const express=require('express');
+const protect=require('../middleware/authMiddleware');
+const {z,validate,personName,email,phone,newPassword,withCoords}=require('../middleware/validate');
+const {register,login,forgotPassword,resetPassword,updateLocation}=require('../controllers/authController');
 
-router.post('/register', register);
-router.post('/login', login);
-router.post('/forgot-password', forgotPassword);
-router.post('/reset-password', resetPassword);
+const currentPassword=z.string({error:'Password is required'}).min(1,'Password is required').max(200,'Invalid credentials');
+const code=z.string({error:'Reset code is required'}).trim().regex(/^\d{8}$/,'Enter the 8 digit reset code');
 
-router.put('/location', protect, async (req, res) => {
-  try {
-    const { latitude, longitude } = req.body;
-    await User.findByIdAndUpdate(req.userId, {
-      'location.latitude': latitude,
-      'location.longitude': longitude
-    });
-    res.json({ message: 'Location updated' });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-module.exports = router;
+module.exports=(limits)=>{
+  const router=express.Router();
+  router.post('/register',limits.register,validate(z.object({name:personName,email,password:newPassword,phone})),register);
+  router.post('/login',limits.login,validate(z.object({email,password:currentPassword})),login);
+  router.post('/forgot-password',limits.reset,validate(z.object({email})),forgotPassword);
+  router.post('/reset-password',limits.reset,validate(z.object({email,code,newPassword})),resetPassword);
+  router.put('/location',protect,limits.general,validate(withCoords({})),updateLocation);
+  return router;
+};

@@ -1,139 +1,103 @@
+const crypto=require('crypto');
+const bcrypt=require('bcryptjs');
 const User=require('../models/User');
-const bcrypt =require('bcryptjs');
-const jwt=require('jsonwebtoken');
+const ApiError=require('../utils/ApiError');
+const {signToken}=require('../utils/token');
+const {safeError}=require('../utils/log');
+const {sendResetCode}=require('../config/smsService');
+const realtime=require('../services/realtime');
+
+const RESET_MINUTES=10;
+const RESET_ATTEMPTS=5;
+//compared when the email is unknown, so both cases take the same time
+const DUMMY_HASH=bcrypt.hashSync(crypto.randomBytes(16).toString('hex'),10);
+
+const publicUser=(user)=>({id:user._id,name:user.name,email:user.email,phone:user.phone});
 
 //register
 const register=async(req,res)=>{
-    try{
-        const {name,email,password,phone}=req.body;
-        //check is user already exists
-        const existingUser=await User.findOne({email});
-        if(existingUser){
-            return res.status(400).json({message:'User already exists'});
-        }
-        const salt=await bcrypt.genSalt(10);
-        const hashedPassword=await bcrypt.hash(password,salt);
-
-        //create new user
-        const user=new User({
-            name,
-            email,
-            password:hashedPassword,
-            phone
-        });
-        await user.save()
-
-        //create jwt token
-        const token=jwt.sign(
-            {userId:user._id},
-            process.env.JWT_SECRET,
-            {expiresIn:'7d'}
-        );
-
-        res.status(201).json({
-            message:'User registered successfully',
-            token,
-            user:{
-                id:user._id,
-                name:user.name,
-                email:user.email,
-                phone:user.phone
-            }
-        });
-    }catch(error){
-        res.status(500).json({message:'Server error',error: error.message})
-    }
+  const {name,email,password,phone}=req.valid.body;
+  const taken=new ApiError(409,'ACCOUNT_EXISTS','User already exists');
+  if (await User.exists({email})) throw taken;
+  let user;
+  try {
+    user=await User.create({name,email,phone,password:await bcrypt.hash(password,10)});
+  } catch (error) {
+    //two registrations at the same moment: the unique index decides
+    if (error.code===11000) throw taken;
+    throw error;
+  }
+  res.status(201).json({message:'User registered successfully',token:signToken(user),user:publicUser(user)});
 };
 
 //login
 const login=async(req,res)=>{
-    try{
-        const {email,password}=req.body;
-        const user=await User.findOne({email});
-        if(!user){
-            return res.status(400).json({message:'Invalid credentials'});
-        }
-
-        //check password
-    const isMatch=await bcrypt.compare(password,user.password);
-    if (!isMatch) {
-      return res.status(400).json({message:'Invalid credentials'});
-    }
-     //create jwt token
-    const token=jwt.sign(
-      {userId:user._id},
-      process.env.JWT_SECRET,
-      {expiresIn: '7d'}
-    );
-    res.json({
-      message:'Login successful',
-      token,
-      user:{
-        id:user._id,
-        name:user.name,
-        email:user.email,
-        phone:user.phone
-      }
-    });
-    
-  } catch(error) {
-    res.status(500).json({ message:'Server error',error:error.message});
-  }
-}
-const crypto = require('crypto');
-
-// FORGOT PASSWORD — sends reset token
-const forgotPassword = async (req, res) => {
-  try {
-    const { email } = req.body;
-
-    const user = await User.findOne({ email });
-    if (!user) {
-      return res.status(404).json({ message: 'No account with that email found' });
-    }
-
-    // Generate reset token
-    const resetToken = crypto.randomBytes(32).toString('hex');
-    user.resetPasswordToken = resetToken;
-    user.resetPasswordExpires = Date.now() + 3600000; // 1 hour
-    await user.save();
-
-    // For now just return token — in production send via email
-    res.status(200).json({
-      message: 'Reset token generated',
-      resetToken,
-      note: 'In production this would be sent via email'
-    });
-
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
+  const {email,password}=req.valid.body;
+  const user=await User.findOne({email}).select('+password');
+  const isMatch=await bcrypt.compare(password,user?.password||DUMMY_HASH);
+  if (!user||!isMatch) throw new ApiError(401,'INVALID_CREDENTIALS','Invalid credentials');
+  res.json({message:'Login successful',token:signToken(user),user:publicUser(user)});
 };
 
-// RESET PASSWORD — uses token
-const resetPassword = async (req, res) => {
-  try {
-    const { resetToken, newPassword } = req.body;
-
-    const user = await User.findOne({
-      resetPasswordToken: resetToken,
-      resetPasswordExpires: { $gt: Date.now() }
-    });
-
-    if (!user) {
-      return res.status(400).json({ message: 'Invalid or expired reset token' });
-    }
-
-    const salt = await bcrypt.genSalt(10);
-    user.password = await bcrypt.hash(newPassword, salt);
-    user.resetPasswordToken = undefined;
-    user.resetPasswordExpires = undefined;
-    await user.save();
-
-    res.status(200).json({ message: 'Password reset successful' });
-
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+//The old reset returned its token to whoever asked, which allowed account takeover.
+//The replacement sends a code by SMS and stays off until it is enabled on purpose.
+const resetEnabled=()=>process.env.PASSWORD_RESET_SMS_ENABLED==='true';
+const requireReset=()=>{
+  if (!resetEnabled()) {
+    throw new ApiError(503,'RESET_DISABLED','Password reset is temporarily unavailable. Please contact support.');
   }
 };
-module.exports={register,login, forgotPassword, resetPassword};
+const hashCode=(userId,code)=>crypto.createHmac('sha256',process.env.JWT_SECRET).update(`reset:${userId}:${code}`).digest('hex');
+
+const startReset=async(email)=>{
+  const user=await User.findOne({email}).select('phone');
+  if (!user) return;
+  const code=String(crypto.randomInt(0,1e8)).padStart(8,'0');
+  await User.updateOne({_id:user._id},{$set:{
+    resetCodeHash:hashCode(user._id,code),
+    resetCodeExpires:new Date(Date.now()+RESET_MINUTES*60*1000),
+    resetCodeAttempts:0
+  }});
+  await sendResetCode(user.phone,code);
+};
+
+const forgotPassword=async(req,res)=>{
+  requireReset();
+  //not awaited: the answer and its timing are the same whether or not the account exists
+  startReset(req.valid.body.email).catch(error=>console.error(`Password reset failed: ${safeError(error)}`));
+  res.status(202).json({message:'If an account exists for this email, a reset code was sent to its phone number.'});
+};
+
+const resetPassword=async(req,res)=>{
+  requireReset();
+  const {email,code,newPassword}=req.valid.body;
+  const invalid=new ApiError(400,'INVALID_RESET_CODE','Invalid or expired reset code');
+  //count the attempt first, so parallel guesses cannot pass the limit
+  const user=await User.findOneAndUpdate(
+    {email,resetCodeExpires:{$gt:new Date()},resetCodeAttempts:{$lt:RESET_ATTEMPTS}},
+    {$inc:{resetCodeAttempts:1}},
+    {returnDocument:'after'}
+  ).select('+resetCodeHash');
+  if (!user?.resetCodeHash) throw invalid;
+  const expected=Buffer.from(user.resetCodeHash,'hex');
+  const actual=Buffer.from(hashCode(user._id,code),'hex');
+  if (expected.length!==actual.length||!crypto.timingSafeEqual(expected,actual)) throw invalid;
+
+  const password=await bcrypt.hash(newPassword,10);
+  //the hash in the filter makes the code usable only once
+  const updated=await User.updateOne({_id:user._id,resetCodeHash:user.resetCodeHash},{
+    $set:{password,resetCodeHash:null,resetCodeExpires:null,resetCodeAttempts:0},
+    $inc:{tokenVersion:1}
+  });
+  if (!updated.modifiedCount) throw invalid;
+  realtime.disconnectUser(user._id);
+  res.json({message:'Password reset successful. Please sign in again.'});
+};
+
+const updateLocation=async(req,res)=>{
+  const {latitude,longitude}=req.valid.body;
+  await User.updateOne({_id:req.userId},{$set:{location:{latitude,longitude},locationUpdatedAt:new Date()}});
+  res.json({message:'Location updated'});
+};
+
+module.exports={register,login,forgotPassword,resetPassword,updateLocation};
