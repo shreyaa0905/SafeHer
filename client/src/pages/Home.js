@@ -7,7 +7,7 @@ import {
 } from 'react-icons/fi';
 import { useAuth } from '../context/AuthContext';
 import { useSos } from '../context/SosContext';
-import { updateUserLocation } from '../services/api';
+import { updateUserLocation, getSettings } from '../services/api';
 import { getPosition } from '../utils/geolocation';
 import PinPrompt from '../components/PinPrompt';
 import EmergencyFallback from '../components/EmergencyFallback';
@@ -33,6 +33,13 @@ const describeSos = (sos) => {
   return `${why}Alert sent to ${sos.contactsAlerted} of ${sos.contactsTotal} trusted contacts.${delivered}${failed}`;
 };
 
+// Says exactly what to type, so nobody is stuck looking for a PIN they never set
+const pinHint = (hasPin, type) => {
+  const journey = type === 'journey' ? ' Your journey PIN also works.' : '';
+  if (hasPin === false) return `You have not set a safety PIN yet. Enter your login password.${journey} Your contacts will be told.`;
+  return `Enter your safety PIN or login password.${journey} Your contacts will be told.`;
+};
+
 const Home = () => {
   const { user, logoutUser } = useAuth();
   const navigate = useNavigate();
@@ -41,6 +48,7 @@ const Home = () => {
   const [confirm, setConfirm] = useState(null); // 'safe' | 'cancel'
   const [message, setMessage] = useState('');
   const [showAIMessage, setShowAIMessage] = useState(true);
+  const [hasPin, setHasPin] = useState(null); // null until known
 
   useEffect(() => {
     const aiTimer = setTimeout(() => setShowAIMessage(false), 5000);
@@ -57,6 +65,15 @@ const Home = () => {
   }, [message]);
 
   useEffect(() => { if (!sosActive) setConfirm(null); }, [sosActive]);
+
+  // Checked each time the prompt opens, so a PIN set in Settings is picked up
+  useEffect(() => {
+    if (!confirm) return undefined;
+    let live = true;
+    getSettings().then((res) => { if (live) setHasPin(Boolean(res.data.settings.hasSafetyPin)); })
+      .catch((error) => console.warn('Could not check the safety PIN', error.message));
+    return () => { live = false; };
+  }, [confirm]);
 
   const handleFinish = async (secret) => {
     setMessage(await finish(confirm, secret));
@@ -133,7 +150,7 @@ const Home = () => {
               <PinPrompt
                 key={confirm}
                 title={confirm === 'safe' ? "Confirm you're safe" : 'Cancel this SOS?'}
-                hint="Enter your safety PIN, journey PIN or account password. Your contacts will be told."
+                hint={pinHint(hasPin, sos.type)}
                 confirmLabel={confirm === 'safe' ? "I'm Safe" : 'Cancel SOS'}
                 onConfirm={handleFinish}
                 onClose={() => setConfirm(null)}

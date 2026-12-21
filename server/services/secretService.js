@@ -34,7 +34,7 @@ const verifySecret = async (userId, secret, extraHashes = [], { passwordOnly = f
   if (user.secretFailures >= MAX_FAILURES) {
     await User.updateOne({ _id: userId }, { $set: { secretLockedUntil: lockUntil } });
   }
-  throw new ApiError(403, 'INVALID_PIN', passwordOnly ? 'Incorrect password' : 'Incorrect PIN or password');
+  throw new ApiError(403, 'INVALID_PIN', passwordOnly ? 'Incorrect login password. Enter the password you sign in with, not the new PIN.' : 'Incorrect PIN or password');
 };
 
 module.exports = { verifySecret, MAX_FAILURES };

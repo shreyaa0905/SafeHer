@@ -165,7 +165,11 @@ test('contacts: validated, unique, limited and private to their owner', async ()
 
 test('settings: PIN needs the password, alertNearby must be boolean', async () => {
   const user = await t.newUser({ contacts: 0 });
-  assert.equal((await user.put('/settings/pin', { pin: '1234', password: 'wrong' })).status, 403);
+  // The PIN typed into the password box is the usual mistake: the message must say so
+  const wrong = await user.put('/settings/pin', { pin: '1234', password: '1234' });
+  assert.equal(wrong.status, 403);
+  assert.match(wrong.body.message, /login password.*not the new PIN/);
+  assert.equal((await user.get('/settings')).body.settings.hasSafetyPin, false);
   assert.equal((await user.put('/settings/pin', { pin: 'abcd', password: t.PASSWORD })).status, 400);
   assert.equal((await user.put('/settings/pin', { pin: '1234', password: t.PASSWORD })).status, 200);
   const res = await user.get('/settings');
