@@ -86,7 +86,7 @@ test('timeline: nothing early, one reminder at the ETA, one alert after the grac
   await scheduler.tick();
   await scheduler.tick();
   assert.equal(t.sms.sent.length, 3);
-  assert.match(t.sms.sent[1].body, /not confirmed arriving at Home.*Last known location.*28\.6139/);
+  assert.match(t.sms.sent[1].body, /late to Home\. Seen \d+[mh] ago https:\/\/maps\.google\.com\/\?q=28\.6139/);
   assert.equal((await user.get('/sos/status')).body.sos.type, 'journey');
   assert.equal((await user.get('/journey/status')).body.journey.status, 'escalated');
 });
@@ -177,7 +177,7 @@ test('after escalation, the journey PIN ends both the journey and the SOS', asyn
     t.sms.sent.length = 0;
     assert.equal((await user.post(path, { secret: '1234' })).status, 200);
     assert.equal(t.sms.sent.length, 2);
-    assert.match(t.sms.sent[0].body, /SAFE/);
+    assert.match(t.sms.sent[0].body, /confirmed they are safe/);
     assert.equal((await user.get('/sos/status')).body.sosActive, false);
     assert.equal((await user.get('/journey/status')).body.journey.active, false);
   }
@@ -196,7 +196,7 @@ test('arrival racing escalation never leaves an open emergency', async () => {
     assert.equal(await Journey.countDocuments({ open: true }), 0);
     const bodies = t.sms.sent.map((m) => m.body);
     assert.ok(bodies.filter((b) => /ALERT/.test(b)).length <= 1);
-    assert.ok(bodies.some((b) => /SAFE\./.test(b)));
+    assert.ok(bodies.some((b) => /confirmed they are safe\./.test(b)));
   }
 });
 
@@ -210,6 +210,6 @@ test('an overdue journey during a manual SOS does not alert twice', async () => 
   assert.equal(t.sms.sent.length, 2);
   assert.equal((await user.post('/sos/imsafe', { secret: '1234' })).status, 200);
   await scheduler.tick();
-  assert.equal(t.sms.sent.filter((m) => /ALERT/.test(m.body)).length, 2);
+  assert.equal(t.sms.sent.filter((m) => /needs help|late to/.test(m.body)).length, 2);
   assert.equal((await user.get('/journey/status')).body.journey.active, false);
 });

@@ -55,37 +55,52 @@ const getDeliveryStatus=async(sid)=>{
   return null;
 };
 
-const formatTime=(date)=>new Date(date).toLocaleString('en-IN',{
-  timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'
-})+' IST';
+// Every text is plain GSM-7 (no emoji) and at most 120 characters for a 20-character
+// name and destination, so it fits one SMS even with Twilio's 38-character trial prefix.
+// One emoji would switch a message to UCS-2 (70 characters a segment), and the trial
+// account rejects long multi-part messages (Twilio error 30044).
+const MAX_LENGTH=120;
+
+const round=(value)=>Number(Number(value).toFixed(5));
+const mapLink=({latitude,longitude})=>`https://maps.google.com/?q=${round(latitude)},${round(longitude)}`;
+
+// The last known location is at most 24 hours old: its age reads unambiguously
+const age=(date)=>{
+  const minutes=Math.max(0,Math.round((Date.now()-new Date(date).getTime())/60000));
+  return minutes<60?`${minutes}m`:`${Math.round(minutes/60)}h`;
+};
 
 const describeLocation=(location)=>{
-  if (!location) return 'Location unavailable, please call them.';
-  const link=`https://www.google.com/maps?q=${location.latitude},${location.longitude}`;
+  if (!location) return 'Location unknown.';
   return location.source==='device'
-    ?`Location: ${link}`
-    :`Last known location (${formatTime(location.recordedAt)}): ${link}`;
+    ?`Location: ${mapLink(location)}`
+    :`Seen ${age(location.recordedAt)} ago ${mapLink(location)}`;
 };
 
 //older accounts may have names saved before name validation existed
 const cleanName=(name)=>String(name||'A SafeHer user').replace(/[\p{Cc}<>{}\\/:@]/gu,' ').trim().slice(0,60)||'A SafeHer user';
 
-const sendSOSAlert=(toPhone,userName,location)=>sendSms(toPhone,
-  `🚨 EMERGENCY ALERT! ${cleanName(userName)} has triggered an SOS. ${describeLocation(location)} Please check on them immediately!`);
+//a destination ending in a full stop would otherwise read "Home.."
+const place=(destination)=>cleanName(destination).replace(/[.\s]+$/,'')||'their destination';
 
-const sendJourneyAlert=(toPhone,userName,location,{destination,expectedAt})=>sendSms(toPhone,
-  `🚨 SAFEHER ALERT! ${cleanName(userName)} has not confirmed arriving at ${cleanName(destination)}, expected by ${formatTime(expectedAt)}. ${describeLocation(location)} Please check on them immediately!`);
+const messages={
+  sos:(userName,location)=>{
+    const text=`SafeHer SOS: ${cleanName(userName)} needs help. ${describeLocation(location)}`;
+    // the longest coordinates with a last known location only leave room for the short ending
+    return text.length+15<=MAX_LENGTH?`${text} Call them now.`:`${text} Call them.`;
+  },
+  journey:(userName,location,{destination})=>`SafeHer: ${cleanName(userName)} late to ${place(destination)}. ${describeLocation(location)}`,
+  safe:(userName)=>`SafeHer: ${cleanName(userName)} has confirmed they are safe.`,
+  cancelled:(userName)=>`SafeHer: ${cleanName(userName)} cancelled their SOS alert, confirmed with their PIN or password.`,
+  reminder:(destination)=>`SafeHer: You should have reached ${place(destination)}. Confirm in the app or contacts get alerted in 5 min.`,
+  resetCode:(code)=>`SafeHer: your password reset code is ${code}. It expires in 10 minutes. Never share it.`
+};
 
-const sendSafeAlert=(toPhone,userName)=>sendSms(toPhone,
-  `✅ ${cleanName(userName)} has confirmed they are SAFE.`);
+const sendSOSAlert=(toPhone,userName,location)=>sendSms(toPhone,messages.sos(userName,location));
+const sendJourneyAlert=(toPhone,userName,location,journey)=>sendSms(toPhone,messages.journey(userName,location,journey));
+const sendSafeAlert=(toPhone,userName)=>sendSms(toPhone,messages.safe(userName));
+const sendCancelledAlert=(toPhone,userName)=>sendSms(toPhone,messages.cancelled(userName));
+const sendJourneyReminder=(toPhone,destination)=>sendSms(toPhone,messages.reminder(destination));
+const sendResetCode=(toPhone,code)=>sendSms(toPhone,messages.resetCode(code));
 
-const sendCancelledAlert=(toPhone,userName)=>sendSms(toPhone,
-  `SafeHer: ${cleanName(userName)} has cancelled their emergency alert and confirmed it with their PIN or password.`);
-
-const sendJourneyReminder=(toPhone,destination)=>sendSms(toPhone,
-  `⏰ SafeHer: You should have reached ${cleanName(destination)} by now. Open the app and enter your PIN to confirm you're safe. Your contacts will be alerted in about 5 minutes.`);
-
-const sendResetCode=(toPhone,code)=>sendSms(toPhone,
-  `SafeHer: your password reset code is ${code}. It expires in 10 minutes. Never share it with anyone.`);
-
-module.exports={sendSOSAlert,sendJourneyAlert,sendSafeAlert,sendCancelledAlert,sendJourneyReminder,sendResetCode,getDeliveryStatus};
+module.exports={messages,MAX_LENGTH,sendSOSAlert,sendJourneyAlert,sendSafeAlert,sendCancelledAlert,sendJourneyReminder,sendResetCode,getDeliveryStatus};

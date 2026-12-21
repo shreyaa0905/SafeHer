@@ -33,7 +33,7 @@ test('missing or invalid coordinates never block the SOS and never become 0,0', 
     const res = await user.post('/sos/trigger', coords);
     assert.equal(res.status, 200, JSON.stringify(coords));
     assert.equal(res.body.sos.location, null);
-    assert.match(t.sms.sent[0].body, /Location unavailable/);
+    assert.match(t.sms.sent[0].body, /Location unknown/);
     assert.doesNotMatch(t.sms.sent[0].body, /undefined|null|q=0/);
   }
 });
@@ -42,11 +42,11 @@ test('uses a recent last known location, labelled with its time, but not an old 
   const user = await t.newUser({ contacts: 1 });
   await user.put('/auth/location', t.DELHI);
   await user.post('/sos/trigger', {});
-  assert.match(t.sms.sent[0].body, /Last known location \(.*IST\): .*q=28\.6139/);
+  assert.match(t.sms.sent[0].body, /Seen \d+[mh] ago https:\/\/maps\.google\.com\/\?q=28\.6139/);
   await Incident.deleteMany({});
   await User.updateOne({ _id: user.id }, { locationUpdatedAt: new Date(Date.now() - 25 * 3600e3) });
   await user.post('/sos/trigger', {});
-  assert.match(t.sms.sent[1].body, /Location unavailable/);
+  assert.match(t.sms.sent[1].body, /Location unknown/);
 });
 
 test('reports honestly when there are no contacts or every SMS fails', async () => {
@@ -132,7 +132,7 @@ test('a database outage gives a clear 503 and logs no credentials', async (c) =>
 });
 
 test('cancel and "I\'m safe" need the PIN or password and tell the contacts', async () => {
-  for (const [path, expected] of [['/sos/cancel', /cancelled/], ['/sos/imsafe', /SAFE/]]) {
+  for (const [path, expected] of [['/sos/cancel', /cancelled/], ['/sos/imsafe', /confirmed they are safe/]]) {
     const user = await t.newUser();
     await user.put('/settings/pin', { pin: '4321', password: t.PASSWORD });
     await user.post('/sos/trigger', t.DELHI);
