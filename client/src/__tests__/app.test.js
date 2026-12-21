@@ -267,3 +267,45 @@ test('a brief connection problem during a journey disappears by itself', async (
   await pass(30000);
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+test('Settings PIN form: clear labels, errors stay under the button until the form is edited', async () => {
+  api.updateSafetyPin.mockRejectedValueOnce(answer(403, { code: 'INVALID_PIN', message: 'Incorrect login password. Enter the password you sign in with, not the new PIN.' }));
+  await open('/settings');
+  expect(screen.getByText(/No PIN set yet/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('New 4-digit safety PIN'), { target: { value: '1234' } });
+  fireEvent.change(screen.getByLabelText('Your login password (not the PIN)'), { target: { value: '1234' } });
+  await act(async () => click('Set PIN'));
+  expect(api.updateSafetyPin).toHaveBeenCalledWith({ pin: '1234', password: '1234' });
+  const error = screen.getByRole('alert');
+  expect(error).toHaveTextContent(/not the new PIN/);
+  // Placed right after the button, not at the top of the page
+  expect(screen.getByText('Set PIN').compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getAllByText(/not the new PIN/)).toHaveLength(1);
+  await pass(15000);
+  expect(screen.getByRole('alert')).toHaveTextContent(/not the new PIN/);
+  expect(screen.getByText(/No PIN set yet/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Your login password (not the PIN)'), { target: { value: 'secret12' } });
+  expect(screen.queryByRole('alert')).toBeNull();
+  api.updateSafetyPin.mockResolvedValueOnce({ data: { hasSafetyPin: true } });
+  await act(async () => click('Set PIN'));
+  expect(screen.getByText(/Safety PIN saved/)).toBeInTheDocument();
+  expect(screen.getByText(/Your PIN is set/)).toBeInTheDocument();
+  await pass(15000);
+  expect(screen.getByText(/Safety PIN saved/)).toBeInTheDocument();
+});
+
+test('the Cancel SOS prompt says to use the login password when no PIN is set', async () => {
+  api.getSOSStatus.mockResolvedValue({ data: { sosActive: true, sos: summary } });
+  await open();
+  await act(async () => click('Cancel SOS'));
+  expect(screen.getByText(/You have not set a safety PIN yet\. Enter your login password\./)).toBeInTheDocument();
+});
+
+test('the I\'m safe prompt asks for the PIN when one is set', async () => {
+  api.getSOSStatus.mockResolvedValue({ data: { sosActive: true, sos: summary } });
+  api.getSettings.mockResolvedValue({ data: { settings: { alertNearby: false, hasSafetyPin: true } } });
+  await open();
+  await act(async () => click("I'm Safe"));
+  expect(screen.getByText(/Enter your safety PIN or login password/)).toBeInTheDocument();
+  expect(screen.queryByText(/You have not set a safety PIN/)).toBeNull();
+});

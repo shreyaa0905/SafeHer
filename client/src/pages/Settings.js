@@ -22,6 +22,7 @@ const Settings = () => {
   const [pinForm, setPinForm] = useState({ pin: '', password: '' });
   const [history, setHistory] = useState([]);
   const [notice, setNotice] = useState(null); // { text, error }
+  const [pinStatus, setPinStatus] = useState(null); // { text, error }: stays until the form is edited
   const [busy, setBusy] = useState(false);
   const { user, logoutUser } = useAuth();
   const navigate = useNavigate();
@@ -59,13 +60,21 @@ const Settings = () => {
     e.preventDefault();
     if (busy) return;
     setBusy(true);
+    setPinStatus(null);
     try {
       await updateSafetyPin(pinForm);
       setHasPin(true);
       setPinForm({ pin: '', password: '' });
-      setNotice({ text: 'Safety PIN saved' });
-    } catch (err) { fail(err, 'Could not save your PIN'); }
+      setPinStatus({ text: 'Safety PIN saved. Use it to cancel an SOS or mark yourself safe.' });
+    } catch (err) {
+      setPinStatus({ text: errorMessage(err, 'Could not save your PIN'), error: true });
+    }
     setBusy(false);
+  };
+
+  const editPin = (field, value) => {
+    setPinForm((form) => ({ ...form, [field]: value }));
+    setPinStatus(null);
   };
 
   return (
@@ -127,20 +136,27 @@ const Settings = () => {
           {hasPin ? 'Your PIN is set.' : 'No PIN set yet, so your account password is used.'} It is needed to cancel an SOS or mark yourself safe, so nobody else can do that on your phone.
         </p>
         <div className="input-group">
+          <label htmlFor="safety-pin" style={styles.fieldLabel}>New 4-digit safety PIN</label>
           <input
-            className="input-field" type="password" inputMode="numeric" pattern="[0-9]{4}" title="4 digits" maxLength={4}
-            autoComplete="off" aria-label="New safety PIN" placeholder="New 4 digit PIN" required
-            value={pinForm.pin} onChange={e => setPinForm({ ...pinForm, pin: e.target.value.replace(/\D/g, '') })}
+            id="safety-pin" className="input-field" type="password" inputMode="numeric" pattern="[0-9]{4}" title="4 digits" maxLength={4}
+            autoComplete="off" placeholder="4 digits" required
+            value={pinForm.pin} onChange={e => editPin('pin', e.target.value.replace(/\D/g, ''))}
           />
         </div>
         <div className="input-group">
+          <label htmlFor="pin-login-password" style={styles.fieldLabel}>Your login password (not the PIN)</label>
           <input
-            className="input-field" type="password" autoComplete="current-password" aria-label="Account password"
-            placeholder="Account password" required
-            value={pinForm.password} onChange={e => setPinForm({ ...pinForm, password: e.target.value })}
+            id="pin-login-password" className="input-field" type="password" autoComplete="current-password"
+            placeholder="The password you sign in with" required
+            value={pinForm.password} onChange={e => editPin('password', e.target.value)}
           />
         </div>
-        <button type="submit" className="btn-secondary" disabled={busy}>{hasPin ? 'Change PIN' : 'Set PIN'}</button>
+        <button type="submit" className="btn-secondary" disabled={busy}>{busy ? 'Saving…' : hasPin ? 'Change PIN' : 'Set PIN'}</button>
+        {pinStatus && (
+          <div className={`alert ${pinStatus.error ? 'alert-error' : 'alert-success'}`} role={pinStatus.error ? 'alert' : 'status'} style={{ marginTop: '10px' }}>
+            {pinStatus.text}
+          </div>
+        )}
       </form>
 
       {history.length > 0 && (
@@ -231,6 +247,13 @@ const styles = {
     fontWeight: '600',
     fontSize: 'var(--font-md)',
     color: 'var(--color-primary)'
+  },
+  fieldLabel: {
+    display: 'block',
+    fontSize: 'var(--font-sm)',
+    fontWeight: '600',
+    color: 'var(--color-primary)',
+    marginBottom: '4px'
   },
   settingDesc: {
     fontSize: 'var(--font-xs)',
