@@ -1,135 +1,83 @@
 const DangerReport=require('../models/DangerReport');
 const getDistanceKm=require('../utils/distance');
-//create a danger report
-const createReport=async (req, res) => {
-  try {
-    const {category,description,latitude,longitude,address} = req.body;
+const {boundingBoxFilter}=require('../utils/location');
+const ApiError=require('../utils/ApiError');
 
-    const report=new DangerReport({
-      reportedBy:req.userId,
-      category,
-      description,
-      location:{latitude,longitude,address }
-    });
+const NEARBY_KM=5;
 
-    await report.save();
+//reports are anonymous: never send who wrote or upvoted them
+const publicReport=(report,userId)=>({
+  _id:report._id,
+  category:report.category,
+  description:report.description,
+  location:report.location,
+  upvotes:report.upvotes,
+  createdAt:report.createdAt,
+  isMine:String(report.reportedBy)===userId,
+  hasUpvoted:(report.upvotedBy||[]).some(id=>String(id)===userId)
+});
 
-    res.status(201).json({
-      message:'Danger report submitted successfully',
-      report
-    });
-
-  } catch (error) {
-    res.status(500).json({message:'Server error',error:error.message });
-  }
+const createReport=async(req,res)=>{
+  const {category,description,latitude,longitude,address}=req.valid.body;
+  const report=await DangerReport.create({
+    reportedBy:req.userId,category,description,location:{latitude,longitude,address}
+  });
+  res.status(201).json({message:'Danger report submitted successfully',report:publicReport(report,req.userId)});
 };
 
-//get all danger reports
-const getAllReports = async (req, res) => {
-  try {
-    const reports = await DangerReport.find()
-      .populate('reportedBy', 'name')
-      .sort({ createdAt: -1 });
-
-    res.json({ reports });
-
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
+const sendPage=async(req,res,filter)=>{
+  const {page,limit}=req.valid.query;
+  const [reports,total]=await Promise.all([
+    DangerReport.find(filter).sort({createdAt:-1,_id:-1}).skip((page-1)*limit).limit(limit).lean(),
+    DangerReport.countDocuments(filter)
+  ]);
+  res.json({
+    reports:reports.map(r=>publicReport(r,req.userId)),
+    pagination:{page,limit,total,hasMore:page*limit<total}
+  });
 };
 
-//get reports by category
-const getReportsByCategory=async (req, res)=>{
-  try {
-    const{ category}=req.params;
+const getAllReports=(req,res)=>sendPage(req,res,{});
+const getReportsByCategory=(req,res)=>sendPage(req,res,{category:req.valid.params.category});
 
-    const reports=await DangerReport.find({category})
-      .populate('reportedBy','name')
-      .sort({createdAt:-1});
-
-    res.json({reports});
-
-  } catch (error) {
-    res.status(500).json({message:'Server error',error: error.message});
-  }
+//reports within 5km, closest first
+const getNearbyReports=async(req,res)=>{
+  const {latitude,longitude}=req.valid.query;
+  const candidates=await DangerReport.find(boundingBoxFilter({latitude,longitude},NEARBY_KM))
+    .sort({createdAt:-1}).limit(500).lean();
+  const reports=candidates
+    .map(r=>({...publicReport(r,req.userId),distanceKm:getDistanceKm(latitude,longitude,r.location.latitude,r.location.longitude)}))
+    .filter(r=>r.distanceKm<=NEARBY_KM)
+    .sort((a,b)=>a.distanceKm-b.distanceKm)
+    .slice(0,200)
+    .map(r=>({...r,distanceKm:Number(r.distanceKm.toFixed(2))}));
+  res.json({reports});
 };
 
-//get nearby danger reports within 5km
-const getNearbyReports=async (req, res)=>{
-  try {
-    const{latitude,longitude}=req.query;
-
-    const lat=parseFloat(latitude);
-    const lng=parseFloat(longitude);
-
-    //get all reports and filter by distance
-    const allReports=await DangerReport.find()
-      .populate('reportedBy','name');
-
-    const nearbyReports=allReports.filter(report=>{
-      const distance=getDistanceKm(
-        lat,lng,
-        report.location.latitude,
-        report.location.longitude
-      );
-      return distance<=5;
-    });
-
-    res.json({reports:nearbyReports});
-
-  } catch (error) {
-    res.status(500).json({message:'Server error',error:error.message});
+//one vote per user: the check and the increase are a single atomic update
+const upvoteReport=async(req,res)=>{
+  const {id}=req.valid.params;
+  const report=await DangerReport.findOneAndUpdate(
+    {_id:id,upvotedBy:{$ne:req.userId}},
+    {$addToSet:{upvotedBy:req.userId},$inc:{upvotes:1}},
+    {returnDocument:'after'}
+  ).lean();
+  if (!report) {
+    if (!await DangerReport.exists({_id:id})) throw new ApiError(404,'REPORT_NOT_FOUND','Report not found');
+    throw new ApiError(409,'ALREADY_UPVOTED','You have already agreed with this report');
   }
-};
-
-//upvote a report
-const upvoteReport=async (req,res)=>{
-  try {
-    const report=await DangerReport.findById(req.params.id);
-    if (!report) {
-      return res.status(404).json({message:'Report not found'});
-    }
-
-    report.upvotes+=1;
-    await report.save();
-
-    res.json({
-      message:'Report upvoted',
-      upvotes:report.upvotes
-    });
-
-  } catch (error) {
-    res.status(500).json({message:'Server error',error: error.message});
-  }
+  res.json({message:'Report upvoted',upvotes:report.upvotes});
 };
 
 //delete a report (only by the person who created it)
-const deleteReport=async (req,res)=>{
-  try {
-    const report=await DangerReport.findById(req.params.id);
-    if (!report) {
-      return res.status(404).json({message:'Report not found'});
-    }
-
-    if (report.reportedBy.toString()!==req.userId) {
-      return res.status(403).json({message:'Not authorized to delete this report'});
-    }
-
-    await report.deleteOne();
-
-    res.json({message:'Report deleted successfully'});
-
-  } catch (error) {
-    res.status(500).json({message:'Server error',error:error.message});
+const deleteReport=async(req,res)=>{
+  const {id}=req.valid.params;
+  const {deletedCount}=await DangerReport.deleteOne({_id:id,reportedBy:req.userId});
+  if (!deletedCount) {
+    if (!await DangerReport.exists({_id:id})) throw new ApiError(404,'REPORT_NOT_FOUND','Report not found');
+    throw new ApiError(403,'FORBIDDEN','Not authorized to delete this report');
   }
+  res.json({message:'Report deleted successfully'});
 };
 
-
-module.exports = {
-  createReport,
-  getAllReports,
-  getReportsByCategory,
-  getNearbyReports,
-  upvoteReport,
-  deleteReport
-};
+module.exports={createReport,getAllReports,getReportsByCategory,getNearbyReports,upvoteReport,deleteReport};

@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, Link } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 
 import Login from './pages/Login';
@@ -13,6 +13,9 @@ import FakeCall from './pages/FakeCall';
 import Chatbot from './pages/Chatbot';
 import Settings from './pages/Settings';
 import EmergencyBar from './components/EmergencyBar';
+import SosOverlay from './components/SosOverlay';
+import NearbyAlerts from './components/NearbyAlerts';
+import { SosProvider } from './context/SosContext';
 
 const ProtectedRoute = ({ children }) => {
   const { token, loading } = useAuth();
@@ -23,13 +26,25 @@ const ProtectedRoute = ({ children }) => {
       <EmergencyBar />
     </>
   ) : (
-    <Navigate to="/login" />
+    <Navigate to="/login" replace />
   );
 };
+
+const NotFound = () => (
+  <div className="page">
+    <div className="empty-state">
+      <p>Page not found</p>
+      <Link to="/">Go to the home page</Link>
+    </div>
+  </div>
+);
 
 function App() {
   return (
     <Router>
+      <SosProvider>
+      <SosOverlay />
+      <NearbyAlerts />
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
@@ -41,7 +56,9 @@ function App() {
         <Route path="/fakecall" element={<ProtectedRoute><FakeCall /></ProtectedRoute>} />
         <Route path="/chatbot" element={<ProtectedRoute><Chatbot /></ProtectedRoute>} />
         <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
+        <Route path="*" element={<NotFound />} />
       </Routes>
+      </SosProvider>
     </Router>
   );
 }

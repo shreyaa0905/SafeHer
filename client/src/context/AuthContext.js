@@ -1,41 +1,57 @@
-import React,{createContext,useState,useContext,useEffect} from 'react';
+import React,{createContext,useState,useContext,useEffect,useCallback,useMemo} from 'react';
+import {SESSION_EXPIRED} from '../services/api';
+import {readJSON,readText,write,remove} from '../utils/storage';
 
 const AuthContext=createContext();
 
-export const AuthProvider=({children})=>{
-  const [user,setUser]=useState(null);
-  const [token,setToken]=useState(localStorage.getItem('token'));
-  const [loading,setLoading]=useState(true);
+//both parts are needed; a damaged entry counts as signed out
+const readSession=()=>{
+  const user=readJSON('user');
+  const token=readText('token');
+  if (user&&typeof user==='object'&&token) return {user,token};
+  remove('user','token');
+  return {user:null,token:null};
+};
 
-  useEffect(() => {
-    const savedUser=localStorage.getItem('user');
-    const savedToken=localStorage.getItem('token');
-    if (savedUser && savedToken) {
-      setUser(JSON.parse(savedUser));
-      setToken(savedToken);
-    }
-    setLoading(false);
+export const AuthProvider=({children})=>{
+  const [session,setSession]=useState(readSession);
+  const [sessionExpired,setSessionExpired]=useState(false);
+
+  const loginUser=useCallback((user,token)=>{
+    write('user',user);
+    write('token',token);
+    setSessionExpired(false);
+    setSession({user,token});
   },[]);
 
-  const loginUser=(userData,userToken)=>{
-    setUser(userData);
-    setToken(userToken);
-    localStorage.setItem('user',JSON.stringify(userData));
-    localStorage.setItem('token',userToken);
-  };
+  const logoutUser=useCallback(()=>{
+    remove('user','token','contacts');
+    setSessionExpired(false);
+    setSession({user:null,token:null});
+  },[]);
 
-  const logoutUser=()=>{
-    setUser(null);
-    setToken(null);
-    localStorage.removeItem('user');
-    localStorage.removeItem('token');
-  };
+  useEffect(()=>{
+    const expire=()=>{
+      //contacts stay on the phone for the emergency fallback
+      remove('user','token');
+      setSessionExpired(true);
+      setSession({user:null,token:null});
+    };
+    //signing in or out in another tab
+    const sync=(e)=>{ if (e.key==='token'||e.key===null) setSession(readSession()); };
+    window.addEventListener(SESSION_EXPIRED,expire);
+    window.addEventListener('storage',sync);
+    return ()=>{
+      window.removeEventListener(SESSION_EXPIRED,expire);
+      window.removeEventListener('storage',sync);
+    };
+  },[]);
 
-  return (
-    <AuthContext.Provider value={{user,token,loading,loginUser,logoutUser}}>
-      {children}
-    </AuthContext.Provider>
+  const value=useMemo(
+    ()=>({...session,loading:false,sessionExpired,loginUser,logoutUser}),
+    [session,sessionExpired,loginUser,logoutUser]
   );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
 export const useAuth=()=>useContext(AuthContext);

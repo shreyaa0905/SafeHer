@@ -1,169 +1,50 @@
-const User=require('../models/User');
-const {sendSOSAlert,sendSafeAlert}=require('../config/smsService');
-const getDistanceKm=require('../utils/distance');
-//trigger sos
-const triggerSOS=async (req,res)=>{
-  try {
-    const {latitude,longitude}=req.body;
+const sos=require('../services/sosService');
+const {parseCoords}=require('../utils/location');
 
-    const user=await User.findById(req.userId);
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
-    }
+//trigger sos. Bad or missing coordinates never block an emergency.
+const triggerSOS=async(req,res)=>{
+  const {incident,repeated,saved}=await sos.triggerSOS(req.userId,parseCoords(req.body));
+  const summary=sos.describe(incident);
+  const body={sos:summary,repeated,saved};
 
-    user.sosActive=true;
-    user.sosTriggeredAt=new Date();
-    user.location={latitude,longitude };
-    await user.save();
-
-    //send sms to all trusted contacts
-    const smsPromises=user.trustedContacts.map(contact => 
-      sendSOSAlert(
-        contact.phone,
-        user.name,
-        latitude,
-        longitude
-      )
-    );
-    await Promise.all(smsPromises);
-
-    const io=req.app.get('io');
-
-//find nearby users within 5km and alert them
-if(user.alertNearby){
-  const allUsers=await User.find({_id:{$ne:req.userId }});
-
-const nearbyUsers=allUsers.filter(u=>{
-  if (!u.location?.latitude||!u.location?.longitude)return false;
-  const distance=getDistanceKm(
-    latitude,longitude,
-    u.location.latitude,
-    u.location.longitude
-  );
-  return distance<=5;
-});
-
-nearbyUsers.forEach(nearbyUser=>{
-  io.to(nearbyUser._id.toString()).emit('sos:nearby',{
-    message:'Someone nearby needs help!',
-    location:{latitude,longitude},
-    distance:getDistanceKm(
-      latitude,longitude,
-      nearbyUser.location.latitude,
-      nearbyUser.location.longitude
-    ).toFixed(2)+' km away'
+  if (!summary.active) {
+    return res.status(409).json({...body,code:'NO_ACTIVE_SOS',message:'This SOS was just ended. Press SOS again if you still need help.'});
+  }
+  if (summary.contactsTotal===0) {
+    return res.status(422).json({...body,code:'NO_TRUSTED_CONTACTS',message:'You have no trusted contacts, so nobody was messaged. Call 112 now.'});
+  }
+  if (summary.contactsAlerted===0) {
+    return res.status(502).json({...body,code:'ALERT_FAILED',message:'None of your contacts could be messaged. Call 112 now.'});
+  }
+  const partial=summary.contactsAlerted<summary.contactsTotal;
+  res.status(200).json({
+    ...body,
+    code:partial?'PARTIALLY_SENT':'SENT',
+    message:`Alert sent to ${summary.contactsAlerted} of ${summary.contactsTotal} contacts.${partial?' If you are in danger, call 112.':''}`
   });
-});
-
-console.log(`Alerted ${nearbyUsers.length} nearby users`);
-}
-
-//emit confirmation to SOS user
-io.to(req.userId).emit('sos:confirmed',{
-  message:'SOS is active',
-  location:user.location
-});
-
-    res.status(200).json({
-      message:'SOS triggered successfully',
-      sos:{
-        active:user.sosActive,
-        triggeredAt:user.sosTriggeredAt,
-        location:user.location,
-        contactsAlerted:user.trustedContacts.length
-      }
-    });
-
-  } catch (error) {
-    res.status(500).json({message:'Server error',error:error.message});
-  }
 };
 
-//cancel sos
-const cancelSOS=async (req,res)=>{
-  try {
-    const user=await User.findById(req.userId);
-    if (!user) {
-      return res.status(404).json({message:'User not found'});
-    }
-
-    user.sosActive=false;
-    user.sosTriggeredAt=null;
-    user.location={latitude:null,longitude:null};
-    await user.save();
-
-    const io=req.app.get('io');
-    io.to(req.userId).emit('sos:cancelled',{
-      message:'SOS cancelled'
-    });
-
-    res.status(200).json({
-      message:'SOS cancelled',
-      sos:{active:false}
-    });
-
-  } catch (error) {
-    res.status(500).json({message:'Server error',error:error.message});
-  }
+const end=(status,message)=>async(req,res)=>{
+  const result=await sos.endSOS(req.userId,req.valid.body.secret,status);
+  const reached=result.contactsTotal===0
+    ?'No contacts needed to be told.'
+    :`Update sent to ${result.contactsNotified} of ${result.contactsTotal} contacts.`;
+  res.status(200).json({message:`${message} ${reached}`,sos:{active:false},...result});
 };
 
-//I'm safe
-const imSafe=async (req,res)=>{
-  try {
-    const user=await User.findById(req.userId);
-    if (!user) {
-      return res.status(404).json({message:'User not found'});
-    }
+const cancelSOS=end('cancelled','SOS cancelled.');
+const imSafe=end('safe',"You're marked as safe.");
 
-    const contactIds=user.trustedContacts.map(c=>c._id.toString());
-
-    //send safe SMS to all trusted contacts
-    const smsPromises=user.trustedContacts.map(contact=>
-      sendSafeAlert(contact.phone,user.name)
-    );
-    await Promise.all(smsPromises);
-
-    user.sosActive=false;
-    user.sosTriggeredAt=null;
-    user.location={latitude:null,longitude:null };
-    await user.save();
-
-    //notify contacts via socket
-    const io=req.app.get('io');
-    contactIds.forEach(contactId=>{
-      io.to(contactId).emit('sos:ended', {
-        message:`${user.name} is now safe`,
-        userId:req.userId
-      });
-    });
-
-    res.status(200).json({
-      message:"You're marked as safe. Contacts have been notified.",
-      sos:{active:false }
-    });
-
-  } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
+const getSOSStatus=async(req,res)=>{
+  const status=await sos.getStatus(req.userId);
+  res.status(200).json({
+    sosActive:status.active,
+    sosTriggeredAt:status.triggeredAt||null,
+    location:status.location||null,
+    sos:status
+  });
 };
 
-//get sos status
-const getSOSStatus=async (req,res)=>{
-  try {
-    const user=await User.findById(req.userId);
-    if (!user) {
-      return res.status(404).json({message:'User not found'});
-    }
+const getSOSHistory=async(req,res)=>res.json({incidents:await sos.getHistory(req.userId)});
 
-    res.status(200).json({
-      sosActive:user.sosActive,
-      sosTriggeredAt:user.sosTriggeredAt,
-      location:user.location
-    });
-
-  } catch (error) {
-    res.status(500).json({message:'Server error',error:error.message});
-  }
-};
-
-module.exports={triggerSOS,cancelSOS,imSafe,getSOSStatus};
+module.exports={triggerSOS,cancelSOS,imSafe,getSOSStatus,getSOSHistory};

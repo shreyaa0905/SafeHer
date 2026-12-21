@@ -1,11 +1,13 @@
 {
   "name": "server",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "SafeHer API",
+  "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon server.js"
+    "dev": "nodemon server.js",
+    "check": "node scripts/check-services.js",
+    "test": "node --test --test-concurrency=3 \"test/*.test.js\""
   },
   "keywords": [],
   "author": "",
@@ -17,12 +19,22 @@
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^8.3.1",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.7.2",
     "socket.io": "^4.8.3",
-    "twilio": "^6.0.2"
+    "twilio": "^6.0.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "mongodb-memory-server": "^12.1.0",
+    "nodemon": "3.1.11",
+    "socket.io-client": "^4.8.4",
+    "supertest": "^7.3.2"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
   }
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   FiUsers, FiMap, FiNavigation, FiPhone,
@@ -6,8 +6,11 @@ import {
   FiShield, FiCheckCircle, FiLogOut
 } from 'react-icons/fi';
 import { useAuth } from '../context/AuthContext';
-import { triggerSOS, cancelSOS, imSafe, getSOSStatus } from '../services/api';
+import { useSos } from '../context/SosContext';
 import { updateUserLocation } from '../services/api';
+import { getPosition } from '../utils/geolocation';
+import PinPrompt from '../components/PinPrompt';
+import EmergencyFallback from '../components/EmergencyFallback';
 
 const QUICK_ACTIONS = [
   { to: '/contacts', label: 'Contacts', icon: FiUsers },
@@ -18,105 +21,46 @@ const QUICK_ACTIONS = [
   { to: '/settings', label: 'Settings', icon: FiSettings }
 ];
 
+// Says what is actually known. "Sent" means accepted by the SMS provider,
+// "delivered" means the carrier confirmed it.
+const describeSos = (sos) => {
+  const why = sos.type === 'journey' ? 'You did not confirm your arrival. ' : '';
+  if (!sos.contactsTotal) return `${why}Nobody was messaged: you have no trusted contacts.`;
+  if (sos.contactsPending) return `${why}Messages are being sent to your contacts.`;
+  const delivered = sos.contactsDelivered ? ` Delivery confirmed for ${sos.contactsDelivered}.` : '';
+  const missed = (sos.contacts || []).filter((c) => c.status === 'failed').map((c) => c.name);
+  const failed = missed.length ? ` Not reached: ${missed.join(', ')}.` : '';
+  return `${why}Alert sent to ${sos.contactsAlerted} of ${sos.contactsTotal} trusted contacts.${delivered}${failed}`;
+};
+
 const Home = () => {
   const { user, logoutUser } = useAuth();
   const navigate = useNavigate();
-  const [sosActive, setSosActive] = useState(false);
-  const [countdown, setCountdown] = useState(null);
+  const { countdown, sending, sos, problem, coords, contactCount, start, stopCountdown, resend, finish } = useSos();
+  const sosActive = Boolean(sos.active);
+  const [confirm, setConfirm] = useState(null); // 'safe' | 'cancel'
   const [message, setMessage] = useState('');
-  const [msgType, setMsgType] = useState('success');
   const [showAIMessage, setShowAIMessage] = useState(true);
-  const countdownTimerRef = useRef(null);
 
   useEffect(() => {
-  checkSOSStatus();
-  
-  const aiTimer = setTimeout(() => setShowAIMessage(false), 5000);
+    const aiTimer = setTimeout(() => setShowAIMessage(false), 5000);
+    // Saved as the last known location, in case a later SOS cannot get one
+    getPosition().then((position) => position && updateUserLocation(position))
+      .catch((error) => console.warn('Location not saved', error.message));
+    return () => clearTimeout(aiTimer);
+  }, []);
 
-  // Silently update location when app opens
-  navigator.geolocation.getCurrentPosition(async (pos) => {
-    try {
-      await updateUserLocation({
-        latitude: pos.coords.latitude,
-        longitude: pos.coords.longitude
-      });
-    } catch { }
-  });
+  useEffect(() => {
+    if (!message) return undefined;
+    const timer = setTimeout(() => setMessage(''), 8000);
+    return () => clearTimeout(timer);
+  }, [message]);
 
-  return () => {
-    clearTimeout(aiTimer);
-    if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
-  };
-}, []);
+  useEffect(() => { if (!sosActive) setConfirm(null); }, [sosActive]);
 
-  const checkSOSStatus = async () => {
-    try {
-      const res = await getSOSStatus();
-      setSosActive(res.data.sosActive);
-    } catch (err) { console.log(err); }
-  };
-
-  const showMsg = (text, type = 'success') => {
-    setMessage(text);
-    setMsgType(type);
-    setTimeout(() => setMessage(''), 4000);
-  };
-
-  const handleSOSPress = () => {
-    if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
-    setCountdown(5);
-    countdownTimerRef.current = setInterval(() => {
-      setCountdown(prev => {
-        if (prev <= 1) {
-          clearInterval(countdownTimerRef.current);
-          countdownTimerRef.current = null;
-          sendSOS();
-          return null;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-  };
-
-  const handleCancelCountdown = () => {
-    if (countdownTimerRef.current) {
-      clearInterval(countdownTimerRef.current);
-      countdownTimerRef.current = null;
-    }
-    setCountdown(null);
-  };
-
-  const sendSOS = async () => {
-    try {
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          await triggerSOS({ latitude: pos.coords.latitude, longitude: pos.coords.longitude });
-          setSosActive(true);
-          showMsg('SOS sent. Your contacts have been alerted.', 'error');
-        },
-        async () => {
-          await triggerSOS({ latitude: 0, longitude: 0 });
-          setSosActive(true);
-          showMsg('SOS sent without location.', 'error');
-        }
-      );
-    } catch { showMsg('Failed to send SOS', 'error'); }
-  };
-
-  const handleImSafe = async () => {
-    try {
-      await imSafe();
-      setSosActive(false);
-      showMsg('You have been marked as safe.');
-    } catch { showMsg('Something went wrong', 'error'); }
-  };
-
-  const handleCancelSOS = async () => {
-    try {
-      await cancelSOS();
-      setSosActive(false);
-      showMsg('SOS cancelled.');
-    } catch { showMsg('Something went wrong', 'error'); }
+  const handleFinish = async (secret) => {
+    setMessage(await finish(confirm, secret));
+    setConfirm(null);
   };
 
   return (
@@ -148,7 +92,7 @@ const Home = () => {
 
       {/* Message */}
       {message && (
-        <div className={`alert ${msgType === 'error' ? 'alert-error' : 'alert-success'}`}>
+        <div className="alert alert-success" role="status">
           {message}
         </div>
       )}
@@ -157,15 +101,26 @@ const Home = () => {
       <div style={styles.sosCard}>
         <p className="section-label" style={{ marginBottom: '18px' }}>Emergency</p>
 
+        {problem && <div className="alert alert-error" role="alert">{problem.text}</div>}
+        {(sending || problem?.emergency || (sosActive && (sos.contactsFailed > 0 || !sos.contactsTotal))) && <EmergencyFallback coords={coords} />}
+
         {countdown !== null ? (
           <div style={styles.centeredCol}>
             <div style={styles.countdownRing}>
               <span style={styles.countdownNum}>{countdown}</span>
             </div>
             <p style={styles.sosDescription}>Sending SOS in {countdown}s</p>
-            <button className="btn-danger btn-sm" onClick={handleCancelCountdown}>
+            <button className="btn-danger btn-sm" onClick={stopCountdown}>
               Cancel
             </button>
+          </div>
+        ) : sending ? (
+          <div style={styles.centeredCol} role="status">
+            <div style={styles.sosActivePill}>
+              <FiAlertTriangle size={14} />
+              Sending SOS…
+            </div>
+            <p style={styles.sosDescription}>Keep the app open until this is confirmed.</p>
           </div>
         ) : sosActive ? (
           <div style={styles.centeredCol}>
@@ -173,17 +128,33 @@ const Home = () => {
               <FiAlertTriangle size={14} />
               SOS Active
             </div>
-            <p style={styles.sosDescription}>Your trusted contacts have been alerted</p>
-            <div style={styles.sosActions}>
-              <button className="btn-success" onClick={handleImSafe}>I'm Safe</button>
-              <button className="btn-ghost" onClick={handleCancelSOS} style={{ fontSize: 'var(--font-sm)' }}>
-                Cancel SOS
-              </button>
-            </div>
+            <p style={styles.sosDescription}>{describeSos(sos)}</p>
+            {confirm ? (
+              <PinPrompt
+                key={confirm}
+                title={confirm === 'safe' ? "Confirm you're safe" : 'Cancel this SOS?'}
+                hint="Enter your safety PIN, journey PIN or account password. Your contacts will be told."
+                confirmLabel={confirm === 'safe' ? "I'm Safe" : 'Cancel SOS'}
+                onConfirm={handleFinish}
+                onClose={() => setConfirm(null)}
+              />
+            ) : (
+              <>
+                <div style={styles.sosActions}>
+                  <button className="btn-success" onClick={() => setConfirm('safe')}>I'm Safe</button>
+                  <button className="btn-ghost" onClick={() => setConfirm('cancel')} style={{ fontSize: 'var(--font-sm)' }}>
+                    Cancel SOS
+                  </button>
+                </div>
+                <button className="btn-danger btn-sm" onClick={resend} style={{ marginTop: '12px' }}>
+                  Send alert again
+                </button>
+              </>
+            )}
           </div>
         ) : (
           <div style={styles.centeredCol}>
-            <button onClick={handleSOSPress} style={styles.sosBtn}>SOS</button>
+            <button onClick={start} style={styles.sosBtn}>SOS</button>
             <p style={styles.sosDescription}>Tap to send emergency alert</p>
           </div>
         )}
@@ -213,14 +184,18 @@ const Home = () => {
         <div style={styles.safetyContent}>
           <div style={styles.safetyTitleRow}>
             <h3 style={styles.safetyTitle}>
-              {sosActive ? 'SOS is active' : "You're all set"}
+              {sosActive ? 'SOS is active' : contactCount === 0 ? 'Add a trusted contact' : contactCount ? "You're all set" : 'Trusted contacts'}
             </h3>
-            {!sosActive && <FiCheckCircle size={17} color="#35A36B" />}
+            {!sosActive && contactCount > 0 && <FiCheckCircle size={17} color="#35A36B" />}
           </div>
           <p style={styles.safetyText}>
             {sosActive
-              ? 'Your trusted contacts have been alerted.'
-              : 'Your trusted contacts are ready for emergencies.'}
+              ? describeSos(sos)
+              : contactCount === 0
+                ? 'You have no trusted contacts yet, so an SOS cannot message anyone.'
+                : contactCount
+                  ? 'Your trusted contacts are ready for emergencies.'
+                  : 'Could not check your trusted contacts yet.'}
           </p>
           {!sosActive && (
             <Link to="/contacts" style={styles.safetyLink}>Manage contacts →</Link>
@@ -244,7 +219,7 @@ const Home = () => {
 
 const styles = {
   page: {
-    paddingBottom: '110px'
+    paddingBottom: '160px'
   },
   topBar: {
     display: 'flex',
@@ -435,7 +410,7 @@ const styles = {
   },
   aiWidget: {
     position: 'fixed',
-    bottom: '34px',
+    bottom: '80px', // clear of the emergency number bar
     right: '24px',
     display: 'flex',
     flexDirection: 'column',

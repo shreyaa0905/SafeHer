@@ -9,7 +9,9 @@ import {
   FiUsers
 } from 'react-icons/fi';
 
-import { sendMessage } from '../services/api';
+import { sendMessage, findNearestHelp, errorMessage } from '../services/api';
+import { getPosition } from '../utils/geolocation';
+import SafeMarkdown from '../components/SafeMarkdown';
 
 const SUGGESTIONS = [
   {
@@ -26,6 +28,14 @@ const SUGGESTIONS = [
   }
 ];
 
+// Answered with OpenStreetMap data, not by the AI
+const FIND_HELP = [
+  { helpType: 'police station', text: 'Find nearby police stations' },
+  { helpType: 'hospital', text: 'Find nearby hospitals' }
+];
+
+const TROUBLE = "I'm having trouble responding right now. Please try again. In an emergency, call 112.";
+
 const Chatbot = () => {
   const [messages, setMessages] = useState([
     {
@@ -37,15 +47,18 @@ const Chatbot = () => {
 
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [history, setHistory] = useState([]);
+  const [conversationId, setConversationId] = useState(null);
 
   const bottomRef = useRef(null);
 
   useEffect(() => {
+    if (messages.length === 1) return; // keep the welcome text in view
     bottomRef.current?.scrollIntoView({
       behavior: 'smooth'
     });
   }, [messages, loading]);
+
+  const addMessage = (msg) => setMessages(prev => [...prev, msg]);
 
   const handleSend = async (suggestionText = null) => {
     const text = suggestionText || input.trim();
@@ -54,42 +67,43 @@ const Chatbot = () => {
 
     setInput('');
 
-    setMessages(prev => [
-      ...prev,
-      {
-        role: 'user',
-        content: text
-      }
-    ]);
+    addMessage({ role: 'user', content: text });
 
     setLoading(true);
 
     try {
-      const res = await sendMessage({
-        message: text,
-        conversationHistory: history
-      });
-
-      setMessages(prev => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: res.data.message
-        }
-      ]);
-
-      setHistory(res.data.conversationHistory);
-    } catch {
-      setMessages(prev => [
-        ...prev,
-        {
-          role: 'assistant',
-          content:
-            "I'm having trouble responding right now. Please try again."
-        }
-      ]);
+      let res;
+      try {
+        res = await sendMessage({ message: text, conversationId });
+      } catch (err) {
+        // The server forgets conversations after a day: continue in a new one
+        if (err.response?.data?.code !== 'CONVERSATION_NOT_FOUND') throw err;
+        res = await sendMessage({ message: text });
+      }
+      addMessage({ role: 'assistant', content: res.data.message });
+      setConversationId(res.data.conversationId);
+    } catch (err) {
+      addMessage({ role: 'assistant', content: errorMessage(err, TROUBLE) });
     }
 
+    setLoading(false);
+  };
+
+  const handleFindHelp = async ({ helpType, text }) => {
+    if (loading) return;
+    addMessage({ role: 'user', content: text });
+    setLoading(true);
+    try {
+      const coords = await getPosition();
+      if (!coords) {
+        addMessage({ role: 'assistant', content: 'I need your location for this. Please allow location access and try again. In an emergency, call 112.' });
+      } else {
+        const { data } = await findNearestHelp({ ...coords, helpType });
+        addMessage({ role: 'assistant', content: data.advice, places: data.places, mapSearchUrl: data.mapSearchUrl });
+      }
+    } catch (err) {
+      addMessage({ role: 'assistant', content: errorMessage(err, TROUBLE) });
+    }
     setLoading(false);
   };
 
@@ -161,6 +175,15 @@ const Chatbot = () => {
 
             <div style={styles.suggestions}>
 
+              {FIND_HELP.map((item) => (
+                <button key={item.helpType} onClick={() => handleFindHelp(item)} style={styles.suggestionButton}>
+                  <div style={styles.suggestionIcon}>
+                    <FiMapPin size={16} color="var(--color-accent)" />
+                  </div>
+                  <span>{item.text}</span>
+                </button>
+              ))}
+
               {SUGGESTIONS.map(
                 ({ icon: Icon, text }) => (
 
@@ -215,22 +238,22 @@ const Chatbot = () => {
                   </div>
                 )}
 
-                <div
-  style={msg.role === 'user' ? styles.userBubble : styles.botBubble}
-  dangerouslySetInnerHTML={
-    msg.role === 'assistant'
-      ? { __html: msg.content
-          .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-          .replace(/\*(.*?)\*/g, '<em>$1</em>')
-          .replace(/###(.*?)\n/g, '<br/><strong>$1</strong><br/>')
-          .replace(/##(.*?)\n/g, '<br/><strong>$1</strong><br/>')
-          .replace(/\n/g, '<br/>')
-        }
-      : undefined
-  }
->
-  {msg.role === 'user' ? msg.content : undefined}
-</div>
+                <div style={msg.role === 'user' ? styles.userBubble : styles.botBubble}>
+                  {msg.role === 'user' ? msg.content : <SafeMarkdown text={msg.content} />}
+                  {msg.places?.map((place) => (
+                    <div key={`${place.latitude},${place.longitude}`} style={styles.place}>
+                      <strong>{place.name}</strong> ({place.distanceKm} km)
+                      {place.phone && <div>{place.phone}</div>}
+                      <a href={place.directionsUrl} target="_blank" rel="noopener noreferrer">Directions</a>
+                    </div>
+                  ))}
+                  {msg.mapSearchUrl && (
+                    <div style={styles.place}>
+                      <a href={msg.mapSearchUrl} target="_blank" rel="noopener noreferrer">Search on Google Maps</a>
+                      {msg.places.length > 0 && <div style={{ opacity: 0.7 }}>Places © OpenStreetMap contributors</div>}
+                    </div>
+                  )}
+                </div>
 
               </div>
 
@@ -285,6 +308,8 @@ const Chatbot = () => {
             type="text"
             placeholder="Ask about safety..."
             value={input}
+            maxLength={2000}
+            aria-label="Message"
             onChange={e => setInput(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Enter') {
@@ -515,6 +540,12 @@ const styles = {
     fontSize: 'var(--font-sm)',
     lineHeight: '1.5',
     border: '1px solid var(--color-gray-light)'
+  },
+
+  place: {
+    marginTop: '8px',
+    paddingTop: '8px',
+    borderTop: '1px solid var(--color-gray-light)'
   },
 
   typingBubble: {

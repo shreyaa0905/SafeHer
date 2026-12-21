@@ -1,80 +1,135 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { FiArrowLeft, FiNavigation, FiMapPin, FiClock, FiLock, FiCheckCircle } from 'react-icons/fi';
-import { startJourney, arrivedSafely, getJourneyStatus, cancelJourney } from '../services/api';
+import { startJourney, arrivedSafely, getJourneyStatus, cancelJourney, updateUserLocation, errorMessage } from '../services/api';
+import { getPosition } from '../utils/geolocation';
+import { useSos } from '../context/SosContext';
+import PinPrompt from '../components/PinPrompt';
+
+const EMPTY_FORM = { destination: '', etaMinutes: '', safePin: '' };
+const LOCATION_EVERY_MS = 2 * 60 * 1000;
+
+const formatLeft = (ms) => {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  return `${hours ? `${hours}h ` : ''}${minutes}m ${total % 60}s`;
+};
 
 const SafeJourney = () => {
+  const { refresh: refreshSos } = useSos();
   const [journey, setJourney] = useState(null);
-  const [formData, setFormData] = useState({ destination: '', etaMinutes: '', safePin: '' });
+  const [status, setStatus] = useState('loading'); // 'loading' | 'ready' | 'failed'
+  const [formData, setFormData] = useState(EMPTY_FORM);
   const [pin, setPin] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [showPin, setShowPin] = useState(false);
-  const [timeLeft, setTimeLeft] = useState(null);
+  const [statusError, setStatusError] = useState(''); // clears itself when the connection is back
+  const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [now, setNow] = useState(Date.now());
 
-  useEffect(() => { fetchStatus(); }, []);
+  const active = Boolean(journey?.active);
 
-  useEffect(() => {
-    if (journey?.active && journey?.eta) {
-      const interval = setInterval(() => {
-        const diff = new Date(journey.eta) - new Date();
-        if (diff <= 0) {
-          setShowPin(true);
-          setTimeLeft(null);
-          clearInterval(interval);
-        } else {
-          const m = Math.floor(diff / 60000);
-          const s = Math.floor((diff % 60000) / 1000);
-          setTimeLeft(`${m}m ${s}s`);
-        }
-      }, 1000);
-      return () => clearInterval(interval);
-    }
-  }, [journey]);
-
-  const fetchStatus = async () => {
+  const fetchStatus = useCallback(async () => {
     try {
       const res = await getJourneyStatus();
       setJourney(res.data.journey);
-    } catch { }
-  };
+      setStatus('ready');
+      setStatusError('');
+    } catch (err) {
+      setStatus((prev) => (prev === 'ready' ? prev : 'failed'));
+      setStatusError(errorMessage(err, 'Could not load your journey status'));
+    }
+  }, []);
+
+  useEffect(() => { fetchStatus(); }, [fetchStatus]);
+
+  useEffect(() => {
+    if (!active) return undefined;
+    const clock = setInterval(() => setNow(Date.now()), 1000);
+    const poll = setInterval(fetchStatus, 30000);
+    return () => {
+      clearInterval(clock);
+      clearInterval(poll);
+    };
+  }, [active, fetchStatus]);
+
+  // While this page is open, keep the last known location fresh for a possible alert.
+  useEffect(() => {
+    if (!active) return undefined;
+    const save = async () => {
+      const coords = await getPosition();
+      if (coords) updateUserLocation(coords).catch((err) => console.warn('Location not saved', err.message));
+    };
+    save();
+    const timer = setInterval(save, LOCATION_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [active]);
+
+  useEffect(() => {
+    if (!message) return undefined;
+    const timer = setTimeout(() => setMessage(''), 6000);
+    return () => clearTimeout(timer);
+  }, [message]);
 
   const handleStart = async (e) => {
     e.preventDefault();
+    if (busy) return;
     setError('');
+    setBusy(true);
     try {
-      await startJourney(formData);
+      const res = await startJourney({ ...formData, etaMinutes: Number(formData.etaMinutes) });
+      setJourney(res.data.journey);
+      setNow(Date.now());
+      setFormData(EMPTY_FORM);
       setMessage('Journey started!');
-      fetchStatus();
-      setTimeout(() => setMessage(''), 3000);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to start');
+      setError(errorMessage(err, 'Failed to start'));
+      if (err.response?.data?.code === 'JOURNEY_ACTIVE') fetchStatus();
     }
+    setBusy(false);
   };
 
-  const handleArrived = async () => {
+  const ended = (text) => {
+    setJourney(null);
+    setCancelling(false);
+    setPin('');
     setError('');
+    setMessage(text);
+    refreshSos();
+  };
+
+  const handleArrived = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    setError('');
+    setBusy(true);
     try {
-      await arrivedSafely({ pin });
-      setMessage('Arrival confirmed!');
-      setShowPin(false);
-      setPin('');
-      setJourney(null);
+      const res = await arrivedSafely({ pin });
+      ended(res.data.message);
     } catch (err) {
-      setError(err.response?.data?.message || 'Incorrect PIN');
+      setError(errorMessage(err, 'Could not confirm your arrival. Please try again.'));
+      setPin('');
+    }
+    setBusy(false);
+  };
+
+  const handleCancel = async (secret) => {
+    try {
+      const res = await cancelJourney({ secret });
+      ended(res.data.message);
+    } catch (err) {
+      throw new Error(errorMessage(err, 'Could not cancel the journey. It is still active.'));
     }
   };
 
-  const handleCancel = async () => {
-    try {
-      await cancelJourney();
-      setJourney(null);
-      setShowPin(false);
-    } catch { }
-  };
+  const toEta = active ? new Date(journey.eta) - now : 0;
+  const toAlert = active ? new Date(journey.escalateAt) - now : 0;
+  const alerted = journey?.status === 'escalated';
 
   return (
-    <div className="page">
+    <div className="page" style={{ paddingBottom: '90px' }}>
 
       <div className="page-header">
         <Link to="/" className="page-header-back">
@@ -87,9 +142,16 @@ const SafeJourney = () => {
       </div>
 
       {message && <div className="alert alert-success"><FiCheckCircle size={14} />{message}</div>}
-      {error && <div className="alert alert-error">{error}</div>}
+      {(error || statusError) && <div className="alert alert-error" role="alert">{error || statusError}</div>}
 
-      {!journey?.active ? (
+      {status === 'loading' ? (
+        <p className="text-gray text-sm" role="status">Checking for an active journey…</p>
+      ) : status === 'failed' ? (
+        <div className="card">
+          <p style={styles.hint}>We could not check whether you have an active journey. In an emergency, call 112.</p>
+          <button className="btn-primary" onClick={() => { setStatusError(''); setStatus('loading'); fetchStatus(); }}>Try again</button>
+        </div>
+      ) : !active ? (
         <div className="card">
           <p className="card-title">Start a journey</p>
           <p style={styles.hint}>
@@ -97,13 +159,15 @@ const SafeJourney = () => {
           </p>
           <form onSubmit={handleStart}>
             <div className="input-group">
-              <label className="input-label">Destination</label>
+              <label className="input-label" htmlFor="destination">Destination</label>
               <div className="input-with-icon">
                 <FiMapPin size={15} className="input-icon" />
                 <input
+                  id="destination"
                   className="input-field"
                   type="text"
                   placeholder="Where are you going?"
+                  maxLength={100}
                   value={formData.destination}
                   onChange={e => setFormData({ ...formData, destination: e.target.value })}
                   required
@@ -111,12 +175,16 @@ const SafeJourney = () => {
               </div>
             </div>
             <div className="input-group">
-              <label className="input-label">ETA (minutes)</label>
+              <label className="input-label" htmlFor="eta">ETA (minutes)</label>
               <div className="input-with-icon">
                 <FiClock size={15} className="input-icon" />
                 <input
+                  id="eta"
                   className="input-field"
                   type="number"
+                  min="1"
+                  max="1440"
+                  step="1"
                   placeholder="How long will it take?"
                   value={formData.etaMinutes}
                   onChange={e => setFormData({ ...formData, etaMinutes: e.target.value })}
@@ -125,66 +193,84 @@ const SafeJourney = () => {
               </div>
             </div>
             <div className="input-group">
-              <label className="input-label">Safety PIN (4 digits)</label>
+              <label className="input-label" htmlFor="safe-pin">Safety PIN (4 digits)</label>
               <div className="input-with-icon">
                 <FiLock size={15} className="input-icon" />
                 <input
+                  id="safe-pin"
                   className="input-field"
                   type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]{4}"
+                  title="4 digits"
+                  autoComplete="off"
                   placeholder="Only you know this"
                   maxLength={4}
                   value={formData.safePin}
-                  onChange={e => setFormData({ ...formData, safePin: e.target.value })}
+                  onChange={e => setFormData({ ...formData, safePin: e.target.value.replace(/\D/g, '') })}
                   required
                 />
               </div>
               <p style={styles.pinNote}>
-                You'll enter this PIN to confirm arrival. This ensures only you can mark yourself safe.
+                You'll enter this PIN to confirm arrival or to cancel. This ensures only you can mark yourself safe.
               </p>
             </div>
-            <button type="submit" className="btn-primary">
+            <button type="submit" className="btn-primary" disabled={busy}>
               <FiNavigation size={16} />
-              Start Journey
+              {busy ? 'Starting…' : 'Start Journey'}
             </button>
           </form>
         </div>
       ) : (
         <div className="card" style={{ textAlign: 'center' }}>
-          <p className="section-label">Journey in progress</p>
+          <p className="section-label">{alerted ? 'Contacts are being alerted' : 'Journey in progress'}</p>
           <h3 style={styles.destination}>{journey.destination}</h3>
 
-          {timeLeft && (
+          {!alerted && (
             <div style={styles.timerBox}>
               <FiClock size={16} color="var(--color-accent)" />
-              <span style={styles.timerVal}>{timeLeft}</span>
-              <span style={styles.timerLabel}>remaining</span>
+              <span style={styles.timerVal}>{formatLeft(toEta > 0 ? toEta : toAlert)}</span>
+              <span style={styles.timerLabel}>{toEta > 0 ? 'remaining' : 'until your contacts are alerted'}</span>
             </div>
           )}
 
-          {showPin && (
-            <div style={styles.pinBox}>
-              <p style={styles.pinTitle}>Confirm arrival</p>
-              <p style={styles.pinSub}>Enter your PIN to confirm you're safe. You have 5 minutes.</p>
+          {!cancelling && (
+            <form onSubmit={handleArrived} style={styles.pinBox}>
+              <p style={styles.pinTitle}>{toEta > 0 ? 'Arrived already?' : 'Confirm arrival'}</p>
+              <p style={styles.pinSub}>Enter your PIN to confirm you're safe.</p>
               <input
                 className="input-field"
                 type="password"
+                inputMode="numeric"
+                aria-label="Journey PIN"
+                autoComplete="off"
                 placeholder="PIN"
                 maxLength={4}
                 value={pin}
-                onChange={e => setPin(e.target.value)}
+                onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
                 style={{ textAlign: 'center', letterSpacing: '12px', fontSize: '20px', marginBottom: '10px' }}
               />
-              <button className="btn-success" onClick={handleArrived}>
+              <button type="submit" className="btn-success" disabled={busy || pin.length !== 4}>
                 <FiCheckCircle size={16} />
-                Confirm Arrival
+                {busy ? 'Confirming…' : 'Confirm Arrival'}
               </button>
-            </div>
+            </form>
           )}
 
           <div className="divider" />
-          <button className="btn-danger btn-sm" onClick={handleCancel}>
-            Cancel Journey
-          </button>
+          {cancelling ? (
+            <PinPrompt
+              title="Cancel this journey?"
+              hint="Enter your journey PIN or account password. Nobody will be alerted."
+              confirmLabel="Cancel Journey"
+              onConfirm={handleCancel}
+              onClose={() => setCancelling(false)}
+            />
+          ) : (
+            <button className="btn-danger btn-sm" onClick={() => setCancelling(true)}>
+              Cancel Journey
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -207,7 +293,8 @@ const styles = {
     fontSize: 'var(--font-xl)',
     fontWeight: '700',
     color: 'var(--color-primary)',
-    margin: '8px 0 16px'
+    margin: '8px 0 16px',
+    overflowWrap: 'anywhere'
   },
   timerBox: {
     display: 'inline-flex',

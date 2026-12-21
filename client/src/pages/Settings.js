@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  FiArrowLeft, FiUser, FiShield, FiPhone,
+  FiArrowLeft, FiUser, FiPhone,
   FiLogOut, FiChevronRight, FiBell
 } from 'react-icons/fi';
-import { getSettings, updateAlertNearby } from '../services/api';
+import { getSettings, updateAlertNearby, updateSafetyPin, getSOSHistory, errorMessage } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
 const EMERGENCY = [
@@ -14,33 +14,62 @@ const EMERGENCY = [
   { label: 'Women Helpline', number: '1091' }
 ];
 
+const STATUS_LABEL = { active: 'Active', safe: 'Marked safe', cancelled: 'Cancelled' };
+
 const Settings = () => {
   const [alertNearby, setAlertNearby] = useState(false);
-  const [message, setMessage] = useState('');
+  const [hasPin, setHasPin] = useState(false);
+  const [pinForm, setPinForm] = useState({ pin: '', password: '' });
+  const [history, setHistory] = useState([]);
+  const [notice, setNotice] = useState(null); // { text, error }
+  const [busy, setBusy] = useState(false);
   const { user, logoutUser } = useAuth();
   const navigate = useNavigate();
 
-  useEffect(() => { fetchSettings(); }, []);
+  const fail = (err, text) => setNotice({ text: errorMessage(err, text), error: true });
 
-  const fetchSettings = async () => {
-    try {
-      const res = await getSettings();
+  useEffect(() => {
+    getSettings().then((res) => {
       setAlertNearby(res.data.settings.alertNearby);
-    } catch { }
-  };
+      setHasPin(res.data.settings.hasSafetyPin);
+    }).catch((err) => fail(err, 'Could not load your settings'));
+    getSOSHistory().then((res) => setHistory(res.data.incidents))
+      .catch((err) => console.warn('Could not load the SOS history', err.message));
+  }, []);
+
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(null), 6000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const handleToggle = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
       const val = !alertNearby;
       await updateAlertNearby({ alertNearby: val });
       setAlertNearby(val);
-      setMessage(val ? 'Nearby users will be alerted during SOS' : 'Only trusted contacts will be alerted');
-      setTimeout(() => setMessage(''), 3000);
-    } catch { setMessage('Failed to update'); }
+      setNotice({ text: val ? 'Nearby users with the app open will be alerted during SOS' : 'Only trusted contacts will be alerted' });
+    } catch (err) { fail(err, 'Failed to update'); }
+    setBusy(false);
+  };
+
+  const handlePin = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    try {
+      await updateSafetyPin(pinForm);
+      setHasPin(true);
+      setPinForm({ pin: '', password: '' });
+      setNotice({ text: 'Safety PIN saved' });
+    } catch (err) { fail(err, 'Could not save your PIN'); }
+    setBusy(false);
   };
 
   return (
-    <div className="page">
+    <div className="page" style={{ paddingBottom: '90px' }}>
 
       <div className="page-header">
         <Link to="/" className="page-header-back">
@@ -51,7 +80,7 @@ const Settings = () => {
         </div>
       </div>
 
-      {message && <div className="alert alert-success">{message}</div>}
+      {notice && <div className={`alert ${notice.error ? 'alert-error' : 'alert-success'}`} role="status">{notice.text}</div>}
 
       {/* Profile */}
       <div className="card">
@@ -77,17 +106,58 @@ const Settings = () => {
           <div style={styles.settingInfo}>
             <p style={styles.settingName}>Alert nearby users</p>
             <p style={styles.settingDesc}>
-              SafeHer users within 5km will be notified when SOS is triggered
+              SafeHer users within 5km who have the app open will see your approximate location when you trigger an SOS
             </p>
           </div>
           <button
             className={`toggle ${alertNearby ? 'on' : 'off'}`}
+            role="switch"
+            aria-checked={alertNearby}
+            aria-label="Alert nearby users"
             onClick={handleToggle}
           >
             <div className="toggle-dot" />
           </button>
         </div>
       </div>
+
+      <form className="card" onSubmit={handlePin}>
+        <p style={styles.settingName}>Safety PIN</p>
+        <p style={{ ...styles.settingDesc, marginBottom: '12px' }}>
+          {hasPin ? 'Your PIN is set.' : 'No PIN set yet, so your account password is used.'} It is needed to cancel an SOS or mark yourself safe, so nobody else can do that on your phone.
+        </p>
+        <div className="input-group">
+          <input
+            className="input-field" type="password" inputMode="numeric" pattern="[0-9]{4}" title="4 digits" maxLength={4}
+            autoComplete="off" aria-label="New safety PIN" placeholder="New 4 digit PIN" required
+            value={pinForm.pin} onChange={e => setPinForm({ ...pinForm, pin: e.target.value.replace(/\D/g, '') })}
+          />
+        </div>
+        <div className="input-group">
+          <input
+            className="input-field" type="password" autoComplete="current-password" aria-label="Account password"
+            placeholder="Account password" required
+            value={pinForm.password} onChange={e => setPinForm({ ...pinForm, password: e.target.value })}
+          />
+        </div>
+        <button type="submit" className="btn-secondary" disabled={busy}>{hasPin ? 'Change PIN' : 'Set PIN'}</button>
+      </form>
+
+      {history.length > 0 && (
+        <>
+          <p className="section-label">Recent SOS alerts</p>
+          <div className="card">
+            {history.slice(0, 5).map((item) => (
+              <div key={item.id} style={styles.emergencyRow}>
+                <p style={{ ...styles.emergencyLabel, fontSize: 'var(--font-sm)' }}>
+                  {new Date(item.triggeredAt).toLocaleString()}{item.type === 'journey' ? ' (Safe Journey)' : ''}
+                </p>
+                <span style={styles.settingDesc}>{STATUS_LABEL[item.status]}, {item.contactsAlerted}/{item.contactsTotal} messaged</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
 
       {/* Emergency numbers */}
       <p className="section-label">Emergency Numbers</p>

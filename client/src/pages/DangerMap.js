@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   FiArrowLeft,
@@ -18,17 +18,18 @@ import {
 } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { getAllReports, createReport, upvoteReport } from '../services/api';
+import markerIcon from 'leaflet/dist/images/marker-icon.png';
+import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
+import markerShadow from 'leaflet/dist/images/marker-shadow.png';
+import { getAllReports, createReport, upvoteReport, errorMessage } from '../services/api';
+import { getPosition } from '../utils/geolocation';
 
 delete L.Icon.Default.prototype._getIconUrl;
 
 L.Icon.Default.mergeOptions({
-  iconRetinaUrl:
-    'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
-  iconUrl:
-    'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
-  shadowUrl:
-    'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png'
+  iconRetinaUrl: markerIcon2x,
+  iconUrl: markerIcon,
+  shadowUrl: markerShadow
 });
 
 const CATEGORY_COLORS = {
@@ -53,18 +54,22 @@ const createDotIcon = (category) =>
 
 const MapClickHandler = ({ onSelect }) => {
   useMapEvents({
-    click: (e) => onSelect(e.latlng)
+    // wrap: a map scrolled around the world gives longitudes beyond 180
+    click: (e) => onSelect(e.latlng.wrap())
   });
 
   return null;
 };
+
+// Shown until the real location is known: the whole country, not a random village.
+const INDIA = [20.5937, 78.9629];
 
 // This moves the existing Leaflet map whenever userLoc changes.
 const MapRecenter = ({ position }) => {
   const map = useMap();
 
   useEffect(() => {
-    map.setView(position, 15);
+    if (position) map.setView(position, 15);
   }, [map, position]);
 
   return null;
@@ -75,8 +80,8 @@ const DangerMap = () => {
   const [showForm, setShowForm] = useState(false);
   const [selectedLoc, setSelectedLoc] = useState(null);
 
-  // Initial fallback while the browser gets the real location.
-  const [userLoc, setUserLoc] = useState([20.5937, 78.9629]);
+  // null until the browser gives the real location.
+  const [userLoc, setUserLoc] = useState(null);
 
   const [formData, setFormData] = useState({
     category: 'harassment',
@@ -87,33 +92,33 @@ const DangerMap = () => {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('all');
+  const [paging, setPaging] = useState({ page: 0, total: 0, hasMore: false });
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    fetchReports();
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setUserLoc([pos.coords.latitude, pos.coords.longitude]);
-      },
-      (locationError) => {
-        console.error('Could not get location:', locationError);
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0
-      }
-    );
+  const fetchReports = useCallback(async (page = 1) => {
+    try {
+      const res = await getAllReports(page);
+      setPaging(res.data.pagination);
+      setReports((prev) => {
+        if (page === 1) return res.data.reports;
+        const known = new Set(prev.map((r) => r._id));
+        return [...prev, ...res.data.reports.filter((r) => !known.has(r._id))];
+      });
+    } catch (err) {
+      setError(errorMessage(err, 'Could not load reports'));
+    }
+    setLoading(false);
   }, []);
 
-  const fetchReports = async () => {
-    try {
-      const res = await getAllReports();
-      setReports(res.data.reports);
-    } catch (err) {
-      console.error('Could not fetch reports:', err);
-    }
-  };
+  useEffect(() => {
+    let mounted = true;
+    fetchReports();
+    getPosition().then((pos) => {
+      if (mounted && pos) setUserLoc([pos.latitude, pos.longitude]);
+    });
+    return () => { mounted = false; };
+  }, [fetchReports]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -123,7 +128,9 @@ const DangerMap = () => {
       return;
     }
 
+    if (busy) return;
     setError('');
+    setBusy(true);
 
     try {
       await createReport({
@@ -145,16 +152,20 @@ const DangerMap = () => {
 
       setTimeout(() => setMessage(''), 3000);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to submit');
+      setError(errorMessage(err, 'Failed to submit'));
     }
+    setBusy(false);
   };
 
   const handleUpvote = async (id) => {
+    setError('');
+    const mark = (changes) => setReports((prev) => prev.map((r) => (r._id === id ? { ...r, ...changes } : r)));
     try {
-      await upvoteReport(id);
-      fetchReports();
+      const res = await upvoteReport(id);
+      mark({ upvotes: res.data.upvotes, hasUpvoted: true });
     } catch (err) {
-      console.error('Could not upvote report:', err);
+      if (err.response?.data?.code === 'ALREADY_UPVOTED') mark({ hasUpvoted: true });
+      setError(errorMessage(err, 'Could not upvote this report'));
     }
   };
 
@@ -164,7 +175,7 @@ const DangerMap = () => {
       : reports.filter((report) => report.category === filter);
 
   return (
-    <div className="page">
+    <div className="page" style={{ paddingBottom: '90px' }}>
       <div className="page-header">
         <Link to="/" className="page-header-back">
           <FiArrowLeft size={18} />
@@ -177,12 +188,13 @@ const DangerMap = () => {
       </div>
 
       {message && <div className="alert alert-success">{message}</div>}
-      {error && <div className="alert alert-error">{error}</div>}
+      {error && <div className="alert alert-error" role="alert">{error}</div>}
+      {loading && <p className="text-gray text-sm" role="status">Loading reports…</p>}
 
       <div style={styles.mapBox}>
         <MapContainer
-          center={userLoc}
-          zoom={13}
+          center={INDIA}
+          zoom={4}
           style={{ height: '100%', width: '100%' }}
         >
           <TileLayer
@@ -249,6 +261,7 @@ const DangerMap = () => {
                   <button
                     onClick={() => handleUpvote(report._id)}
                     style={styles.upvoteBtn}
+                    disabled={report.hasUpvoted}
                   >
                     <FiThumbsUp size={11} /> {report.upvotes} agree
                   </button>
@@ -384,6 +397,7 @@ const DangerMap = () => {
                 className="input-field"
                 type="text"
                 placeholder="What happened here?"
+                maxLength={500}
                 value={formData.description}
                 onChange={(e) =>
                   setFormData({
@@ -402,6 +416,7 @@ const DangerMap = () => {
                 className="input-field"
                 type="text"
                 placeholder="e.g. Near City Mall, MG Road"
+                maxLength={200}
                 value={formData.address}
                 onChange={(e) =>
                   setFormData({
@@ -412,7 +427,7 @@ const DangerMap = () => {
               />
             </div>
 
-            <button type="submit" className="btn-primary">
+            <button type="submit" className="btn-primary" disabled={busy}>
               <FiAlertTriangle size={15} />
               Submit Report
             </button>
@@ -420,9 +435,15 @@ const DangerMap = () => {
         </div>
       )}
 
+      {paging.hasMore && (
+        <button className="btn-ghost" onClick={() => fetchReports(paging.page + 1)} style={{ marginBottom: 'var(--space-md)' }}>
+          Load older reports
+        </button>
+      )}
+
       <div style={styles.statsRow}>
         {[
-          { label: 'Total reports', val: reports.length },
+          { label: 'Total reports', val: Math.max(paging.total, reports.length) },
           { label: 'Showing', val: filtered.length },
           {
             label: 'Upvotes',
