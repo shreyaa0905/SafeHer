@@ -11,7 +11,7 @@ jest.mock('../services/api', () => {
   const mocked = {};
   Object.keys(actual).forEach((key) => { mocked[key] = actual[key]; });
   ['triggerSOS', 'cancelSOS', 'imSafe', 'getSOSStatus', 'getSOSHistory', 'getContacts', 'deleteContact', 'updateUserLocation', 'getSettings', 'updateSafetyPin',
-    'startJourney', 'arrivedSafely', 'getJourneyStatus', 'cancelJourney', 'sendMessage', 'findNearestHelp', 'forgotPassword', 'login']
+    'startJourney', 'arrivedSafely', 'getJourneyStatus', 'cancelJourney', 'sendMessage', 'findNearestHelp', 'forgotPassword', 'login', 'waitForServer']
     .forEach((key) => { mocked[key] = jest.fn(); });
   return mocked;
 });
@@ -308,4 +308,88 @@ test('the I\'m safe prompt asks for the PIN when one is set', async () => {
   await act(async () => click("I'm Safe"));
   expect(screen.getByText(/Enter your safety PIN or login password/)).toBeInTheDocument();
   expect(screen.queryByText(/You have not set a safety PIN/)).toBeNull();
+});
+
+const say = async (text) => {
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: text } });
+  fireEvent.keyDown(screen.getByLabelText('Message'), { key: 'Enter' });
+  await act(async () => { await Promise.resolve(); });
+};
+const timedOut = () => Object.assign(new Error('timeout of 35000ms exceeded'), { isAxiosError: true, code: 'ECONNABORTED' });
+
+test('a message from someone in danger shows Call 112 and SOS at once, before any answer', async () => {
+  let answer;
+  api.sendMessage.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+  await open('/chatbot');
+  await say('koi mera peecha kar raha hai');
+  const banner = screen.getByRole('alert');
+  expect(banner).toHaveTextContent('In danger right now?');
+  expect(screen.getByText('Call 112')).toHaveAttribute('href', 'tel:112');
+  expect(screen.getByText('Open SOS')).toHaveAttribute('href', '/');
+  await act(async () => answer({ data: { message: 'If you are in danger right now: **Call 112**', emergency: true, conversationId: null } }));
+  expect(screen.getAllByText('Call 112').length).toBeGreaterThan(1);
+});
+
+test('the danger banner also shows offline, and nothing waits for a server', async () => {
+  Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+  try {
+    api.sendMessage.mockRejectedValue(offline());
+    await open('/chatbot');
+    await say('help me please');
+    expect(screen.getByText('In danger right now?')).toBeInTheDocument();
+    expect(screen.getByText(/Could not reach SafeHer/)).toBeInTheDocument();
+    expect(api.waitForServer).not.toHaveBeenCalled();
+    expect(api.sendMessage).toHaveBeenCalledTimes(1);
+  } finally {
+    delete navigator.onLine;
+  }
+});
+
+test('ordinary questions show no danger banner', async () => {
+  api.sendMessage.mockResolvedValue({ data: { message: 'Sit near the driver.', emergency: false, conversationId: 'c1' } });
+  await open('/chatbot');
+  await say('What should I do if someone follows me on a bus?');
+  expect(screen.getByText('Sit near the driver.')).toBeInTheDocument();
+  expect(screen.queryByText('In danger right now?')).toBeNull();
+});
+
+test('a sleeping server: shows "Waking up the server…", waits, and retries once', async () => {
+  let ready;
+  api.waitForServer.mockReturnValue(new Promise((resolve) => { ready = resolve; }));
+  api.sendMessage.mockRejectedValueOnce(timedOut()).mockResolvedValueOnce({ data: { message: 'Good morning.', conversationId: 'c2' } });
+  await open('/chatbot');
+  await say('How do I stay safe on a night bus?');
+  expect(screen.getByText('Waking up the server…')).toBeInTheDocument();
+  expect(api.sendMessage).toHaveBeenCalledTimes(1);
+  await act(async () => ready(true));
+  expect(api.sendMessage).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Good morning.')).toBeInTheDocument();
+  expect(screen.queryByText('Waking up the server…')).toBeNull();
+  expect(screen.queryByText(/trouble responding/)).toBeNull();
+});
+
+test('after one retry the error is shown; AI errors are never retried', async () => {
+  api.waitForServer.mockResolvedValue(true);
+  api.sendMessage.mockRejectedValue(timedOut());
+  await open('/chatbot');
+  await say('How do I stay safe on a night bus?');
+  expect(api.sendMessage).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(/Could not reach SafeHer/)).toBeInTheDocument();
+
+  api.sendMessage.mockReset().mockRejectedValue(answer(503, { code: 'AI_UNAVAILABLE', message: 'The AI assistant is unavailable right now. In an emergency call 112.' }));
+  api.waitForServer.mockClear();
+  await say('And on a train?');
+  expect(api.sendMessage).toHaveBeenCalledTimes(1);
+  expect(api.waitForServer).not.toHaveBeenCalled();
+  expect(screen.getByText(/assistant is unavailable/)).toBeInTheDocument();
+});
+
+test('while the database is still connecting after a wake-up, the message is retried', async () => {
+  api.waitForServer.mockResolvedValue(true);
+  api.sendMessage.mockRejectedValueOnce(answer(503, { code: 'SERVICE_UNAVAILABLE', message: 'Service temporarily unavailable.' }))
+    .mockResolvedValueOnce({ data: { message: 'Hello again.', conversationId: 'c3' } });
+  await open('/chatbot');
+  await say('How do I stay safe on a night bus?');
+  expect(screen.getByText('Hello again.')).toBeInTheDocument();
+  expect(api.sendMessage).toHaveBeenCalledTimes(2);
 });

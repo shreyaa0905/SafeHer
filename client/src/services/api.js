@@ -35,6 +35,34 @@ export const errorMessage = (error, fallback) => {
   return fallback;
 };
 
+// The free server sleeps when nobody uses it and takes up to about a minute to wake.
+// A request sent meanwhile times out, cannot connect, or gets a 502/503/504 before the
+// app is ready. Errors that the app itself sent on purpose (AI down, limits) are not this.
+export const isWakingError = (error) => {
+  if (!error?.isAxiosError) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  const status = error.response?.status;
+  if (!status) return true;
+  const code = error.response.data?.code;
+  if (status === 503) return !code || code === 'SERVICE_UNAVAILABLE';
+  return status === 502 || status === 504;
+};
+
+// Resolves true once /health says the server and its database are up, false after maxMs.
+export const waitForServer = async ({ maxMs = 60000, everyMs = 3000 } = {}) => {
+  const deadline = Date.now() + maxMs;
+  while (Date.now() < deadline) {
+    try {
+      const { data } = await axios.get(`${SERVER_URL}/health`, { timeout: 10000 });
+      if (data?.status === 'ok') return true;
+    } catch {
+      // still waking up
+    }
+    await new Promise((resolve) => setTimeout(resolve, Math.min(everyMs, Math.max(0, deadline - Date.now()))));
+  }
+  return false;
+};
+
 //AUTH
 export const register=(data)=>API.post('/auth/register',data);
 export const login=(data)=>API.post('/auth/login',data);

@@ -2,12 +2,17 @@ const ChatSession=require('../models/ChatSession');
 const ApiError=require('../utils/ApiError');
 const ai=require('../services/aiService');
 const {findPlaces}=require('../services/placesService');
+const {detectEmergency,EMERGENCY_REPLY}=require('../services/emergencyIntent');
 
 const MAX_MESSAGES=20; //10 questions with their answers
 
 //Chat with AI. Earlier messages come from our database, never from the request.
 const chat=async(req,res)=>{
   const {message,conversationId}=req.valid.body;
+  //someone who may be in danger gets the steps at once: no database lookup, no AI call
+  if (detectEmergency(message).emergency) {
+    return res.status(200).json({message:EMERGENCY_REPLY,emergency:true,conversationId:conversationId||null});
+  }
   const session=conversationId?await ChatSession.findOne({_id:conversationId,user:req.userId}).lean():null;
   if (conversationId&&!session) {
     throw new ApiError(404,'CONVERSATION_NOT_FOUND','This conversation has expired. Please start a new one.');
@@ -22,7 +27,7 @@ const chat=async(req,res)=>{
   } else {
     ({_id:id}=await ChatSession.create({user:req.userId,messages}));
   }
-  res.status(200).json({message:answer,conversationId:id});
+  res.status(200).json({message:answer,emergency:false,conversationId:id});
 };
 
 const deleteConversation=async(req,res)=>{
