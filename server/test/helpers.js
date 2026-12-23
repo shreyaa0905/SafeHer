@@ -33,17 +33,18 @@ stub('twilio', () => ({
 }));
 
 const ai = { calls: [], reply: () => 'Stay calm.' };
-stub('@google/generative-ai', {
-  GoogleGenerativeAI: class {
-    getGenerativeModel({ model }) {
-      return {
-        startChat: ({ history }) => ({
-          sendMessage: async (message) => {
-            ai.calls.push({ message, history, model });
-            const text = await ai.reply(message, model);
-            return { response: { text: () => text } };
-          }
-        })
+// Same shape as before for the tests: the earlier turns, the new message and the model.
+stub('@google/genai', {
+  GoogleGenAI: class {
+    constructor(options) {
+      ai.options = options;
+      this.models = {
+        generateContent: async ({ model, contents, config }) => {
+          const history = contents.slice(0, -1);
+          const message = contents.at(-1).parts[0].text;
+          ai.calls.push({ message, history, model, config });
+          return { text: await ai.reply(message, model) };
+        }
       };
     }
   }

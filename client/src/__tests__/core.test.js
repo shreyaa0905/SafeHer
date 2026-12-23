@@ -1,7 +1,8 @@
 import React from 'react';
 import { render, screen, act } from '@testing-library/react';
 import { AuthProvider, useAuth } from '../context/AuthContext';
-import { handleError, attachToken, SERVER_URL, errorMessage } from '../services/api';
+import { handleError, attachToken, SERVER_URL, errorMessage, isWakingError } from '../services/api';
+import { detectEmergency } from '../utils/emergencyIntent';
 import { getPosition } from '../utils/geolocation';
 import SafeMarkdown from '../components/SafeMarkdown';
 import EmergencyFallback from '../components/EmergencyFallback';
@@ -87,4 +88,28 @@ test('offline fallback offers 112 and a text to each stored contact', () => {
   const href = screen.getByText(/Text Mum/).getAttribute('href');
   expect(href).toMatch(/^sms:\+919876543210\?/);
   expect(decodeURIComponent(href)).toContain('q=28.6,77.2');
+});
+
+// A short sample of the server's list (server/test/emergency-intent.test.js); the server
+// test also checks that this copy has the same patterns.
+test('the emergency check works in the browser too', () => {
+  for (const text of ['help', 'Someone is following me', 'bachao', 'koi peecha kar raha hai', 'मुझे बचाओ', 'मैं खतरे में हूँ']) {
+    expect(detectEmergency(text).emergency).toBe(true);
+  }
+  for (const text of ['What should I do if someone follows me?', 'How do I report online harassment?', 'agar koi peecha kare toh?', 'What should I do in an emergency?']) {
+    expect(detectEmergency(text).emergency).toBe(false);
+  }
+});
+
+test('only errors from a sleeping server count as waking up', () => {
+  const axiosError = (status, data) => Object.assign(new Error('x'), { isAxiosError: true, response: status ? { status, data } : undefined });
+  expect(isWakingError(axiosError())).toBe(true); // timeout or no connection
+  expect(isWakingError(axiosError(502))).toBe(true);
+  expect(isWakingError(axiosError(504))).toBe(true);
+  expect(isWakingError(axiosError(503))).toBe(true);
+  expect(isWakingError(axiosError(503, { code: 'SERVICE_UNAVAILABLE' }))).toBe(true);
+  expect(isWakingError(axiosError(503, { code: 'AI_UNAVAILABLE' }))).toBe(false);
+  expect(isWakingError(axiosError(429, { code: 'AI_BUDGET_EXCEEDED' }))).toBe(false);
+  expect(isWakingError(axiosError(400))).toBe(false);
+  expect(isWakingError(new Error('not axios'))).toBe(false);
 });

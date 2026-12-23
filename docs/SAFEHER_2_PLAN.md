@@ -1,6 +1,6 @@
 # SafeHer 2.0: Architecture Audit and Implementation Plan
 
-Status: **Phase 1 (preparation) complete, waiting for approval before Phase 2.**
+Status: **Phase 2 (AI foundation) complete on branch `phase-2-ai-foundation`, waiting for approval before Phase 3.**
 Written 22 Dec 2026 from the code on `main` at `41278a1`.
 
 This plan extends the existing app. It does not rebuild it.
@@ -18,7 +18,8 @@ Contents:
 9. [Phase 1 results: test baseline](#9-phase-1-results-test-baseline)
 10. [Phase 1 results: development database](#10-phase-1-results-development-database)
 11. [Phase 1 results: knowledge-base source list](#11-phase-1-results-knowledge-base-source-list)
-12. [Working rules for all phases](#12-working-rules-for-all-phases)
+12. [Phase 2 results: AI foundation](#12-phase-2-results-ai-foundation)
+13. [Working rules for all phases](#13-working-rules-for-all-phases)
 
 Marked **(verify)**: claims that depend on a free-tier policy or an outside API, to be checked when the phase that needs them starts.
 
@@ -497,7 +498,45 @@ India Code has moved from `indiacode.nic.in` to `indiacode.gov.in`. The old act 
 
 ---
 
-## 12. Working rules for all phases
+## 12. Phase 2 results: AI foundation
+
+Done on branch `phase-2-ai-foundation`, 23 Dec 2026. No production database, Render, Vercel or Twilio was used.
+
+**Dependency:** `@google/genai` 3.12.0 added (Google's current Gemini SDK, Apache-2.0, Node ≥22). The legacy `@google/generative-ai` was removed. `npm audit`: 0 vulnerabilities.
+
+**What changed**
+
+| Area | Change |
+|---|---|
+| `server/services/geminiClient.js` (new) | The only file that loads the Gemini SDK. Model names come from `GEMINI_CHAT_MODEL` and `GEMINI_FALLBACK_MODEL`, with the earlier models as defaults. SDK retries are turned off (the SDK default is 5 attempts with waits of up to 60 s) and every request has a hard abort timer. |
+| `server/services/aiService.js` | Same `ask(message, history)` signature and behaviour: main model (8 s), then fallback model (20 s), then 503 with 112. It now goes through `geminiClient` and `aiBudget`. |
+| `server/services/aiBudget.js`, `server/models/AiUsage.js` (new) | Daily request budget for the whole app, stored in MongoDB (India time, kept 7 days). One atomic update with a unique index, so parallel requests never go over the limit. Over budget: 429 `AI_BUDGET_EXCEEDED` with 112 and 1091. Off unless `AI_DAILY_BUDGET` is a positive whole number. If the counter itself fails, the assistant keeps working. |
+| `server/services/emergencyIntent.js` (new), `client/src/utils/emergencyIntent.js` (copy) | Patterns in English, Hinglish and Hindi (Devanagari) for someone in danger now, plus very short calls for help ("help", "bachao", "madad chahiye"). "What should I do if…" and "agar koi…" questions are left to the assistant. A test checks that the client copy matches the server file. |
+| `server/controllers/chatController.js` | The emergency check runs first: an instant reply with 112, 1091/181 and the SOS button. It makes no AI call, no database lookup and uses no budget. Responses gain an additive `emergency` field. |
+| `client/src/pages/Chatbot.js` | A banner with "Call 112" and "Open SOS" appears as soon as such a message is sent, even offline. When a request fails because the free server is waking (timeout, no connection, 502/504, or 503 without an app error code / with `SERVICE_UNAVAILABLE`), it shows "Waking up the server…", waits for `/health` to report ok (at most 60 s), and retries once. AI errors, limits and offline errors are not retried. |
+| `server/test/ai-isolation.test.js` (new) | Follows every local `require` from the emergency modules (sos, journey, scheduler, secret, sms, realtime, socket, auth, settings, contacts and their routes and models) and fails if any path reaches AI code or a Gemini SDK. It also checks that only `geminiClient.js` loads the SDK. |
+
+**Feature flags.** `AI_DAILY_BUDGET` is off by default. Leaving `GEMINI_CHAT_MODEL` and `GEMINI_FALLBACK_MODEL` empty keeps the current models. The emergency check is a safety feature with no flag: it is always on.
+
+**Protected files.** None of the files listed as untouched in section 7 changed.
+
+**Tests (23 Dec 2026)**
+
+| Suite | Before (Phase 1) | Now |
+|---|---|---|
+| Server | 79 | **97 passed, 0 failed** |
+| Client | 30 | **38 passed, 0 failed** |
+| Client build | compiled | **compiled** |
+
+New server tests: `emergency-intent` (5), `ai-foundation` (9), `ai-isolation` (4). Two existing chat tests now send a real question instead of "help", which is now treated as a call for help. New client tests: the danger banner (instant and offline), no banner for ordinary questions, the wake-up retry, no retry for AI errors, a retry while the database is connecting, the browser emergency check, and waking-error detection.
+
+**New environment variable names** (all optional): `GEMINI_CHAT_MODEL`, `GEMINI_FALLBACK_MODEL`, `AI_DAILY_BUDGET`.
+
+**New collection:** `aiusages` (only created when `AI_DAILY_BUDGET` is set). Indexes: `{day: 1, key: 1}` unique, and a TTL on `createdAt` of 7 days.
+
+---
+
+## 13. Working rules for all phases
 
 1. Do not rewrite the app unnecessarily or remove working features without approval.
 2. Never expose credentials, API keys, passwords, connection strings or full phone numbers.

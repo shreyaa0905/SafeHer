@@ -45,7 +45,7 @@ const checkTwilio = async () => {
 };
 
 const checkGemini = async () => {
-  const { MODEL } = require('../services/aiService');
+  const MODEL = require('../services/geminiClient').models().chat;
   const { status } = await getJson(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}`,
     { 'x-goog-api-key': process.env.GEMINI_API_KEY });
   return status === 200 ? pass(`the key is valid and ${MODEL} exists`) : fail(`Gemini answered HTTP ${status}`);

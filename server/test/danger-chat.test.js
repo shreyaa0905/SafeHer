@@ -121,7 +121,7 @@ test('AI failures give emergency advice and leak nothing', async () => {
   const user = await t.newUser({ contacts: 0 });
   for (const reply of [() => { throw new Error('bad request ?key=AIzaSECRET'); }, () => '  ']) {
     t.ai.reply = reply;
-    const res = await user.post('/chat/message', { message: 'help' });
+    const res = await user.post('/chat/message', { message: 'How do I stay safe on a night bus?' });
     assert.deepEqual([res.status, res.body.code], [503, 'AI_UNAVAILABLE']);
     assert.match(res.body.message, /112/);
   }
@@ -162,7 +162,7 @@ test('an overloaded AI model falls back to the second one', async () => {
     if (!/lite/.test(model)) throw new Error('503 high demand');
     return 'Call 112.';
   };
-  const res = await user.post('/chat/message', { message: 'help' });
+  const res = await user.post('/chat/message', { message: 'How do I stay safe on a night bus?' });
   assert.deepEqual([res.status, res.body.message], [200, 'Call 112.']);
   assert.equal(t.ai.calls.length, 2);
 });

@@ -9,7 +9,8 @@ import {
   FiUsers
 } from 'react-icons/fi';
 
-import { sendMessage, findNearestHelp, errorMessage } from '../services/api';
+import { sendMessage, findNearestHelp, errorMessage, isWakingError, waitForServer } from '../services/api';
+import { detectEmergency } from '../utils/emergencyIntent';
 import { getPosition } from '../utils/geolocation';
 import SafeMarkdown from '../components/SafeMarkdown';
 
@@ -48,6 +49,9 @@ const Chatbot = () => {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [conversationId, setConversationId] = useState(null);
+  const [waking, setWaking] = useState(false);
+  // Shown at once, even offline, when a message sounds like someone is in danger
+  const [danger, setDanger] = useState(false);
 
   const bottomRef = useRef(null);
 
@@ -68,24 +72,39 @@ const Chatbot = () => {
     setInput('');
 
     addMessage({ role: 'user', content: text });
+    if (detectEmergency(text).emergency) setDanger(true);
 
     setLoading(true);
+
+    const ask = async () => {
+      try {
+        return await sendMessage({ message: text, conversationId });
+      } catch (err) {
+        // The server forgets conversations after a day: continue in a new one
+        if (err.response?.data?.code !== 'CONVERSATION_NOT_FOUND') throw err;
+        return sendMessage({ message: text });
+      }
+    };
 
     try {
       let res;
       try {
-        res = await sendMessage({ message: text, conversationId });
+        res = await ask();
       } catch (err) {
-        // The server forgets conversations after a day: continue in a new one
-        if (err.response?.data?.code !== 'CONVERSATION_NOT_FOUND') throw err;
-        res = await sendMessage({ message: text });
+        if (!isWakingError(err)) throw err;
+        // The free server was asleep: wait for it, then try once more
+        setWaking(true);
+        await waitForServer();
+        res = await ask();
       }
+      if (res.data.emergency) setDanger(true);
       addMessage({ role: 'assistant', content: res.data.message });
       setConversationId(res.data.conversationId);
     } catch (err) {
       addMessage({ role: 'assistant', content: errorMessage(err, TROUBLE) });
     }
 
+    setWaking(false);
     setLoading(false);
   };
 
@@ -272,8 +291,9 @@ const Chatbot = () => {
                   />
                 </div>
 
-                <div style={styles.typingBubble}>
+                <div style={styles.typingBubble} role="status">
 
+                  {waking && <span style={styles.waking}>Waking up the server…</span>}
                   {[0, 1, 2].map(i => (
                     <div
                       key={i}
@@ -290,6 +310,16 @@ const Chatbot = () => {
             )}
           </>
 
+        )}
+
+        {danger && (
+          <div className="alert alert-error" role="alert" style={styles.danger}>
+            <strong>In danger right now?</strong>
+            <div style={styles.dangerActions}>
+              <a href="tel:112" style={styles.dangerCall}>Call 112</a>
+              <Link to="/" style={styles.dangerSos}>Open SOS</Link>
+            </div>
+          </div>
         )}
 
         <div ref={bottomRef} />
@@ -548,6 +578,35 @@ const styles = {
     borderTop: '1px solid var(--color-gray-light)'
   },
 
+  waking: {
+    fontSize: 'var(--font-sm)',
+    color: 'var(--color-gray)',
+    marginRight: '8px'
+  },
+  danger: {
+    marginTop: '12px'
+  },
+  dangerActions: {
+    display: 'flex',
+    gap: '10px',
+    marginTop: '8px'
+  },
+  dangerCall: {
+    fontWeight: '700',
+    color: 'white',
+    background: 'var(--color-accent)',
+    padding: '8px 14px',
+    borderRadius: 'var(--radius-sm)',
+    textDecoration: 'none'
+  },
+  dangerSos: {
+    fontWeight: '700',
+    color: 'var(--color-accent)',
+    border: '1px solid var(--color-accent)',
+    padding: '8px 14px',
+    borderRadius: 'var(--radius-sm)',
+    textDecoration: 'none'
+  },
   typingBubble: {
     background: 'var(--color-white)',
     border: '1px solid var(--color-gray-light)',
