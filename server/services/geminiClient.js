@@ -32,13 +32,16 @@ const toContents = (history, message) => [
 ];
 
 // One request, no retries. Throws on error, timeout or an empty answer.
+// The time limit is enforced here with an AbortSignal only. Do not set
+// httpOptions.timeout: the SDK sends it to Gemini as a server-side deadline,
+// and Gemini rejects any deadline under 10 s with 400 INVALID_ARGUMENT.
 const generate = async ({ model, systemInstruction, history = [], message, timeoutMs }) => {
   const result = await getClient().models.generateContent({
     model,
     contents: toContents(history, message),
     config: {
       systemInstruction,
-      httpOptions: { timeout: timeoutMs, retryOptions: { attempts: 1 } },
+      httpOptions: { retryOptions: { attempts: 1 } },
       abortSignal: AbortSignal.timeout(timeoutMs)
     }
   });

@@ -69,10 +69,40 @@ test('the SDK never retries by itself and every request has a hard time limit', 
   await user.post('/chat/message', { message: QUESTION });
   assert.equal(t.ai.options.httpOptions.retryOptions.attempts, 1);
   const { config } = t.ai.calls[0];
-  assert.equal(config.httpOptions.timeout, 8000);
   assert.equal(config.httpOptions.retryOptions.attempts, 1);
   assert.ok(config.abortSignal instanceof AbortSignal);
   assert.match(config.systemInstruction, /SafeHer AI/);
+});
+
+// Gemini treats httpOptions.timeout as a server-side deadline and rejects
+// anything under 10 s ("Manually set deadline 8s is too short"), which broke
+// every chat answer. The time limit must come from the AbortSignal alone.
+test('no request sends Gemini a deadline (httpOptions.timeout) or any timeout under 10 s', async () => {
+  const user = await t.newUser({ contacts: 0 });
+  t.ai.reply = (message, model) => {
+    if (t.ai.calls.length === 1) throw new Error('overloaded');
+    return 'From the backup.';
+  };
+  const res = await user.post('/chat/message', { message: QUESTION });
+  assert.equal(res.body.message, 'From the backup.');
+  assert.equal(t.ai.calls.length, 2, 'main model and fallback were both tried');
+  const findTimeouts = (value, path, found) => {
+    if (!value || typeof value !== 'object' || value instanceof AbortSignal) return found;
+    for (const [key, inner] of Object.entries(value)) {
+      const here = `${path}.${key}`;
+      if (/timeout|deadline/i.test(key)) found.push({ here, inner });
+      findTimeouts(inner, here, found);
+    }
+    return found;
+  };
+  for (const call of t.ai.calls) {
+    assert.equal(call.config.httpOptions?.timeout, undefined, 'httpOptions.timeout must not be set');
+    for (const { here, inner } of findTimeouts(call.config, 'config', [])) {
+      assert.ok(!(typeof inner === 'number' && inner < 10000), `${here} = ${inner} is under 10 s`);
+    }
+    assert.ok(call.config.abortSignal instanceof AbortSignal, 'the time limit comes from the AbortSignal');
+  }
+  assert.equal(t.ai.options.httpOptions?.timeout, undefined, 'no client-wide deadline either');
 });
 
 test('without AI_DAILY_BUDGET there is no daily limit and nothing is stored', async () => {
