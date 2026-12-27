@@ -35,13 +35,13 @@ Never invent addresses, phone numbers or names of police stations or hospitals. 
 the user to use the "Find nearby" buttons in this chat, or to call 112.
 You are NOT a replacement for emergency services.`;
 
-const ask = async (message, history = []) => {
-  await aiBudget.take();
+// Main model, then the fallback model. No budget check: callers take the budget.
+const complete = async ({ systemInstruction, history = [], message }) => {
   const { chat, fallback } = gemini.models();
   const tries = [[chat, TIMEOUT_MS.chat], [fallback, TIMEOUT_MS.fallback]];
   for (const [model, timeoutMs] of tries) {
     try {
-      const text = await gemini.generate({ model, systemInstruction: SYSTEM_PROMPT, history, message, timeoutMs });
+      const text = await gemini.generate({ model, systemInstruction, history, message, timeoutMs });
       return text.slice(0, 8000);
     } catch (error) {
       console.error(`AI request to ${model} failed: ${safeError(error)}`);
@@ -51,4 +51,9 @@ const ask = async (message, history = []) => {
     'The AI assistant is unavailable right now. In an emergency call 112 (women helpline 1091) or use the SOS button.');
 };
 
-module.exports = { ask, TIMEOUT_MS };
+const ask = async (message, history = []) => {
+  await aiBudget.take();
+  return complete({ systemInstruction: SYSTEM_PROMPT, history, message });
+};
+
+module.exports = { ask, complete, TIMEOUT_MS };

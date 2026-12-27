@@ -32,7 +32,9 @@ stub('twilio', () => ({
   })
 }));
 
-const ai = { calls: [], reply: () => 'Stay calm.' };
+const ai = { calls: [], reply: () => 'Stay calm.', embedCalls: [], embed: null };
+// Default fake embedding: one vector of the requested size per text.
+const fakeEmbed = (texts, config) => texts.map(() => Array(config.outputDimensionality || 768).fill(0.1));
 // Same shape as before for the tests: the earlier turns, the new message and the model.
 stub('@google/genai', {
   GoogleGenAI: class {
@@ -44,6 +46,11 @@ stub('@google/genai', {
           const message = contents.at(-1).parts[0].text;
           ai.calls.push({ message, history, model, config });
           return { text: await ai.reply(message, model) };
+        },
+        embedContent: async ({ model, contents, config }) => {
+          ai.embedCalls.push({ model, contents, config });
+          const vectors = await (ai.embed || fakeEmbed)(contents, config);
+          return { embeddings: vectors.map((values) => ({ values })) };
         }
       };
     }
@@ -89,7 +96,7 @@ ctx.freshApp = () => {
 ctx.reset = async () => {
   await Promise.all(Object.values(mongoose.models).map((m) => m.deleteMany({})));
   Object.assign(sms, { sent: [], fail: () => null, delay: 0, delivery: () => ({ status: 'sent' }) });
-  Object.assign(ai, { calls: [], reply: () => 'Stay calm.' });
+  Object.assign(ai, { calls: [], reply: () => 'Stay calm.', embedCalls: [], embed: null });
   sos.resetMemory();
   ctx.freshApp();
 };

@@ -13,6 +13,7 @@ import { sendMessage, findNearestHelp, errorMessage, isWakingError, waitForServe
 import { detectEmergency } from '../utils/emergencyIntent';
 import { getPosition } from '../utils/geolocation';
 import SafeMarkdown from '../components/SafeMarkdown';
+import Citations from '../components/Citations';
 
 const SUGGESTIONS = [
   {
@@ -98,7 +99,7 @@ const Chatbot = () => {
         res = await ask();
       }
       if (res.data.emergency) setDanger(true);
-      addMessage({ role: 'assistant', content: res.data.message });
+      addMessage({ role: 'assistant', content: res.data.message, citations: res.data.citations });
       setConversationId(res.data.conversationId);
     } catch (err) {
       addMessage({ role: 'assistant', content: errorMessage(err, TROUBLE) });
@@ -259,6 +260,7 @@ const Chatbot = () => {
 
                 <div style={msg.role === 'user' ? styles.userBubble : styles.botBubble}>
                   {msg.role === 'user' ? msg.content : <SafeMarkdown text={msg.content} />}
+                  {msg.role === 'assistant' && <Citations citations={msg.citations} />}
                   {msg.places?.map((place) => (
                     <div key={`${place.latitude},${place.longitude}`} style={styles.place}>
                       <strong>{place.name}</strong> ({place.distanceKm} km)

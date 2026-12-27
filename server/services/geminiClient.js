@@ -5,12 +5,23 @@ const { GoogleGenAI } = require('@google/genai');
 // test/ai-isolation.test.js checks that.
 
 const DEFAULT_MODELS = { chat: 'gemini-3.6-flash', fallback: 'gemini-3.5-flash-lite' };
+const DEFAULT_EMBEDDING = { model: 'gemini-embedding-001', dimensions: 768 };
+const MAX_BATCH = 100; // the Gemini API embeds at most 100 texts per request
 
 // Read on every call, so a changed environment variable needs no code change.
 const models = () => ({
   chat: process.env.GEMINI_CHAT_MODEL?.trim() || DEFAULT_MODELS.chat,
   fallback: process.env.GEMINI_FALLBACK_MODEL?.trim() || DEFAULT_MODELS.fallback
 });
+
+// Embedding model and size, from GEMINI_EMBED_MODEL and EMBED_DIMENSIONS.
+const embeddingConfig = () => {
+  const dimensions = Number(process.env.EMBED_DIMENSIONS);
+  return {
+    model: process.env.GEMINI_EMBED_MODEL?.trim() || DEFAULT_EMBEDDING.model,
+    dimensions: Number.isInteger(dimensions) && dimensions >= 128 && dimensions <= 3072 ? dimensions : DEFAULT_EMBEDDING.dimensions
+  };
+};
 
 let client = null;
 let clientKey = null;
@@ -50,4 +61,29 @@ const generate = async ({ model, systemInstruction, history = [], message, timeo
   return text;
 };
 
-module.exports = { generate, models, DEFAULT_MODELS };
+// Embeds up to 100 texts in one request. taskType is RETRIEVAL_DOCUMENT for
+// knowledge chunks and RETRIEVAL_QUERY for questions. Same rules as generate():
+// no SDK retries, a client-side time limit only (no server deadline).
+const embed = async ({ texts, taskType, timeoutMs = 10000 }) => {
+  if (!Array.isArray(texts) || !texts.length || texts.length > MAX_BATCH) {
+    throw new Error(`embed() takes 1 to ${MAX_BATCH} texts`);
+  }
+  const { model, dimensions } = embeddingConfig();
+  const result = await getClient().models.embedContent({
+    model,
+    contents: texts,
+    config: {
+      taskType,
+      outputDimensionality: dimensions,
+      httpOptions: { retryOptions: { attempts: 1 } },
+      abortSignal: AbortSignal.timeout(timeoutMs)
+    }
+  });
+  const vectors = (result?.embeddings || []).map((e) => e?.values);
+  if (vectors.length !== texts.length || vectors.some((v) => !Array.isArray(v) || v.length !== dimensions)) {
+    throw new Error('unexpected embedding response');
+  }
+  return { vectors, model, dimensions };
+};
+
+module.exports = { generate, embed, models, embeddingConfig, DEFAULT_MODELS, DEFAULT_EMBEDDING, MAX_BATCH };

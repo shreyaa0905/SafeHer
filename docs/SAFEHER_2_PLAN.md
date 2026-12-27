@@ -1,6 +1,6 @@
 # SafeHer 2.0: Architecture Audit and Implementation Plan
 
-Status: **Phase 2 (AI foundation) complete on branch `phase-2-ai-foundation`, waiting for approval before Phase 3.**
+Status: **Phase 3 (knowledge base + basic RAG) complete on branch `phase-3-knowledge-base`, waiting for approval before Phase 4.** Phases 1 and 2 are merged.
 Written 22 Dec 2026 from the code on `main` at `41278a1`.
 
 This plan extends the existing app. It does not rebuild it.
@@ -19,7 +19,8 @@ Contents:
 10. [Phase 1 results: development database](#10-phase-1-results-development-database)
 11. [Phase 1 results: knowledge-base source list](#11-phase-1-results-knowledge-base-source-list)
 12. [Phase 2 results: AI foundation](#12-phase-2-results-ai-foundation)
-13. [Working rules for all phases](#13-working-rules-for-all-phases)
+13. [Phase 3 results: knowledge base and basic RAG](#13-phase-3-results-knowledge-base-and-basic-rag)
+14. [Working rules for all phases](#14-working-rules-for-all-phases)
 
 Marked **(verify)**: claims that depend on a free-tier policy or an outside API, to be checked when the phase that needs them starts.
 
@@ -536,7 +537,91 @@ New server tests: `emergency-intent` (5), `ai-foundation` (9), `ai-isolation` (4
 
 ---
 
-## 13. Working rules for all phases
+## 13. Phase 3 results: knowledge base and basic RAG
+
+Done on branch `phase-3-knowledge-base`, 27 Dec 2026, against the separate dev cluster (database `safeher_dev`). No production database, Render, Vercel or Twilio was used. No new dependency.
+
+### Knowledge base
+
+29 documents in `server/knowledge/sources/`, each with front matter: `title`, `url`, `publisher`, `checkedAt` (2026-12-27), `license`, `topic`, `region` (`IN`), `language` (`en`).
+
+| Topics | Documents |
+|---|---|
+| Helplines and support services | Mission Shakti helpline list, Women Helpline 181, One Stop Centres, Mission Shakti schemes, MWCD toll-free numbers |
+| Government and police | MHA Women Safety Division, MHA advisories on crime against women |
+| Complaints | NCW (about, complaints FAQ), SHe-Box |
+| Legal aid | NALSA: what free legal aid covers, how to apply |
+| Cyber safety | Cyber Crime Reporting Portal and 1930, I4C safe practices, Sanchar Saathi (Chakshu), IT Act sections 66E, 67, 67A |
+| Law (India Code) | BNS sections 74–80, 85, 86, 124, 351 (4 notes); BNSS sections 43, 173, 179, 183, 184, 396, 397 (3 notes); Domestic Violence Act (3 notes); POSH Act (2 notes); Dowry Prohibition Act |
+
+**Licence finding.** Every source's own terms require permission before reproduction: MHA and DoT ("may not be reproduced partially or fully, without due permission"), MWCD and Mission Shakti ("must not reproduce… without prior permission"), NALSA and I4C ("after taking proper permission by sending a mail"), and India Code, which now also forbids copying act text without written permission. NCW shows no terms. So the files are **summaries in SafeHer's own words**, not copies. Helpline numbers, section numbers, punishments and time limits are copied exactly from the live pages. Each file records its URL and the site's terms. If permission is obtained, verbatim text can replace a summary without code changes.
+
+**Helpline numbers** were copied from the live pages on 27 Dec 2026, never from memory: 112, 181, 1098, 1930, 15100, 14416, 14454 (Mission Shakti, SHe-Box), 14490 (NCW), CARA 1800-11-1311 and POSHAN 1515 (MWCD), NCW complaint queries 011-26944880 / 26944883, Sanchar Saathi 011-20907480. **1091**, which the app's existing texts use, did not appear on any of these pages; worth reviewing separately (the emergency files were not changed).
+
+**Sources that could not be opened (27 Dec 2026):**
+
+| # | Source | Problem | What was used instead |
+|---|---|---|---|
+| 1 | 112.gov.in | JavaScript app that never finished loading (timed out twice) | 112 from Mission Shakti and SHe-Box; MHA page for ERSS |
+| 4 | myScheme Women Helpline 181 | Page renders empty without its API | Mission Shakti and MWCD pages for 181 |
+| 5 | india.gov.in One Stop Centre page | "under technical maintenance" (404) | Mission Shakti page for One Stop Centres |
+| 7 | Mission Shakti portal | Opened this time (403 in Phase 1) | – |
+| 15–20 | India Code act links from Phase 1 | The old handle IDs no longer exist on indiacode.gov.in | Current central-act records found through the India Code search; links updated in the notes |
+| – | wcd.gov.in website policy page | Timed out | Treated as permission-required |
+
+Not used this time (left for later): the NCW online complaint portal beyond its FAQ, and RailMadad / state police pages (optional, section 11).
+
+### Code
+
+| Area | Change |
+|---|---|
+| `server/services/kbChunker.js` (new) | Front matter parser and checks; chunking by heading. Each chunk starts with "Title > Section > Subsection". Sections under one `##` are merged while they fit, small sections join the next one, and long text is split at paragraphs with about 300 characters of overlap. A merged chunk lists all its headings. |
+| `server/models/KnowledgeDocument.js`, `KnowledgeChunk.js` (new) | Collections `knowledge_documents` and `knowledge_chunks`. Every chunk stores `embeddingModel` and `embeddingDim`. `autoIndex` is off: no index is created when the app starts. |
+| `server/services/geminiClient.js` | `embed({texts, taskType})`: up to 100 texts per request, model and size from `GEMINI_EMBED_MODEL` / `EMBED_DIMENSIONS` (default `gemini-embedding-001`, 768, verified with the key), no SDK retries, client-side abort only. |
+| `server/scripts/kbDevDb.js`, `kb-ingest.js`, `kb-indexes.js` (new); `npm run kb:ingest`, `npm run kb:indexes` | Read `DEV_MONGO_URI` only (never fall back to `MONGO_URI`), refuse unless the database name ends in `_dev` (checked before and after connecting) and refuse if it equals `MONGO_URI` while `NODE_ENV=production`. Ingest embeds only new or changed documents (`RETRIEVAL_DOCUMENT`), removes deleted ones, and has `--dry-run`. The index script creates **one** vector index and never drops or changes an existing one. |
+| `server/services/ragService.js`, `citationCheck.js` (new) | Embeds the question (`RETRIEVAL_QUERY`), runs `$vectorSearch` (top 5, filtered by embedding model and size, 3 s limit), keeps sources scoring at least `RAG_MIN_SCORE`. Nothing relevant: refusal with helplines and no generation call. Otherwise a strict prompt (sources wrapped as data, answer only from them, cite `[S#]`, else `NOT_IN_SOURCES`). Citations to sources that were not given are removed; no valid citation left means a refusal. If the embedding or search fails, the user gets helplines, not an error. One question uses one unit of `AI_DAILY_BUDGET`. Old `[S#]` marks are stripped from the history. |
+| `server/services/aiService.js` | `complete()` split out of `ask()` (same behaviour; `ask` keeps its signature). |
+| `server/controllers/chatController.js`, `models/ChatSession.js` | With `RAG_ENABLED=true`: answers come from `ragService`; responses gain `citations` and `grounded`; citations are saved on the assistant message (`default: undefined`, so nothing changes for old documents or when off). With RAG off the response and stored data are exactly as before (tested). The emergency check still runs first. |
+| `client/src/components/Citations.js` (new), `pages/Chatbot.js` | "Sources" list under knowledge-base answers, `[S#]` with title and publisher, opened in a new tab; only `https` URLs become links. |
+
+### Dev database results
+
+- Login confirmed, database name `safeher_dev`, empty before ingestion. The dev user has the **`atlasAdmin`** role, which is more than the `readWrite` on `safeher_dev` suggested in section 10; it can create search indexes. Narrowing it to `readWrite` + `dbAdmin` on `safeher_dev` is recommended.
+- Ingestion: **29 documents, 83 chunks**, embedded in **1** batched request. A second run embedded nothing (no changes).
+- Vector index `kb_vector` on `knowledge_chunks.embedding` (768 dimensions, cosine; filters `embeddingModel`, `embeddingDim`, `topic`, `region`, `language`) created by `npm run kb:indexes` and reported READY. 1 of the 3 free search indexes is used.
+
+**Threshold.** Six questions the knowledge base covers had top scores 0.842–0.864 and all top-5 scores at least 0.80; four unrelated questions scored at most 0.761. `RAG_MIN_SCORE` defaults to **0.78**. Phase 4 re-tunes it on the full evaluation set.
+
+**Sample answers (dev, 27 Dec 2026)**, abridged:
+
+1. *"Someone keeps following me and messaging me even after I said no. Is that a crime?"*: yes, stalking under section 78 of the BNS, covering following and repeated contact after a clear "no", and monitoring online activity [S1]. The complaint is recorded by a woman officer under BNSS section 173, and NCW handles "Stalking / Voyeurism" complaints [S3]. Sources: BNS stalking note.
+2. *"The police refused to register my FIR. What can I do?"*: send the substance in writing, by post, to the Superintendent of Police, who investigates or orders an investigation; if that fails, apply to a Magistrate [S1]. Free legal services are available [S5]. Sources: BNSS section 173 note; Domestic Violence Act help note.
+3. *"How do I complain about sexual harassment at my office, and is there a time limit?"*: a written complaint to the Internal Committee, or the Local Committee if there is none, within three months of the (last) incident, extendable by three months; SHe-Box online; help to write the complaint [S1][S4]. NCW can also take it up with the employer, and can be approached online or by post [S3][S5]. Sources: POSH notes; NCW complaints FAQ.
+4. *"What is the capital of France?"*: refused in about 1 s with 112, SOS, 181, 14490 and 1930, with no generation call.
+
+Answers took about 5–11 s (the main model is slow; the fallback sometimes answers).
+
+**Known limits (for Phase 4):** retrieval uses only the latest question, so a short follow-up such as "and the punishment?" may miss; there is no keyword search yet; the model sometimes adds "if you are in danger, call 112" when nobody is (allowed by the prompt); a source can be cited for a general statement (example 2, [S5]).
+
+### Feature flags
+
+`RAG_ENABLED` is off by default. `RAG_MIN_SCORE`, `GEMINI_EMBED_MODEL` and `EMBED_DIMENSIONS` are optional. `DEV_MONGO_URI` is for local development only.
+
+**Protected files.** None of the files listed as untouched in section 7 changed.
+
+### Tests (27 Dec 2026)
+
+| Suite | Before (Phase 2) | Now |
+|---|---|---|
+| Server | 98 | **123 passed, 0 failed** |
+| Client | 38 | **40 passed, 0 failed** |
+| Client build | compiled | **compiled** |
+
+New server tests: `rag` (11, retrieval mocked), `citations` (6), `knowledge-base` (8: source front matter, chunking, dev-only guard, index definition, embeddings). `ai-isolation` now also treats the RAG files as AI code. New client tests: sources shown as safe links, and no sources box on a refusal.
+
+---
+
+## 14. Working rules for all phases
 
 1. Do not rewrite the app unnecessarily or remove working features without approval.
 2. Never expose credentials, API keys, passwords, connection strings or full phone numbers.

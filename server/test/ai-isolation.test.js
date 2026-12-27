@@ -20,7 +20,9 @@ const EMERGENCY_MODULES = [
   'models/Incident.js', 'models/Journey.js', 'models/User.js'
 ];
 
-const AI_FILES = ['services/aiService.js', 'services/geminiClient.js', 'services/aiBudget.js', 'models/AiUsage.js']
+const AI_FILES = ['services/aiService.js', 'services/geminiClient.js', 'services/aiBudget.js', 'models/AiUsage.js',
+  'services/ragService.js', 'services/citationCheck.js', 'services/kbChunker.js',
+  'models/KnowledgeChunk.js', 'models/KnowledgeDocument.js']
   .map((f) => path.join(ROOT, f));
 // Forward slashes on every system, so messages and expectations match on Windows and Linux
 const rel = (file) => path.relative(ROOT, file).split(path.sep).join('/');
@@ -62,7 +64,8 @@ test('no emergency module imports AI code, directly or indirectly', () => {
 });
 
 test('the check really finds AI imports', () => {
-  assert.deepEqual(findAiPath('controllers/chatController.js').slice(-1), ['services/aiService.js']);
+  assert.ok(findAiPath('controllers/chatController.js'));
+  assert.deepEqual(findAiPath('services/ragService.js').slice(-1), ['models/KnowledgeChunk.js']);
   assert.ok(findAiPath('services/aiService.js'));
 });
 
