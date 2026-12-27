@@ -34,7 +34,19 @@ const connectDev = async () => {
   return conn;
 };
 
+// Same checks, for code that uses the default mongoose connection (scripts/kb-eval.js).
+const connectDefaultDev = async () => {
+  const target = checkDevTarget();
+  if (!target.ok) throw new Error(target.reason);
+  await mongoose.connect(target.uri, { serverSelectionTimeoutMS: 15000 });
+  if (mongoose.connection.db.databaseName !== target.name || !/_dev$/.test(mongoose.connection.db.databaseName)) {
+    await mongoose.disconnect();
+    throw new Error('Refusing: the connected database is not a _dev database.');
+  }
+  return mongoose.connection;
+};
+
 // Connection errors can contain the URI: print only the error type and a cleaned message.
 const describeError = (error) => `${error.name}: ${String(error.message).replace(/mongodb(\+srv)?:\/\/\S+/g, '[uri]').slice(0, 300)}`;
 
-module.exports = { databaseName, checkDevTarget, connectDev, describeError };
+module.exports = { databaseName, checkDevTarget, connectDev, connectDefaultDev, describeError };
