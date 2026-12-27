@@ -345,6 +345,35 @@ test('the danger banner also shows offline, and nothing waits for a server', asy
   }
 });
 
+test('a knowledge-base answer lists its sources as safe links', async () => {
+  api.sendMessage.mockResolvedValue({ data: {
+    message: 'Call the Women Helpline 181 [S1].', emergency: false, conversationId: 'c1', grounded: true,
+    citations: [
+      { id: 'S1', title: 'Women Helpline 181 (WHL)', url: 'https://missionshakti.wcd.gov.in/', publisher: 'Ministry of Women and Child Development' },
+      { id: 'S2', title: 'Bad link', url: ['javascript', 'alert(1)'].join(':'), publisher: '' }
+    ]
+  } });
+  await open('/chatbot');
+  await say('What does the women helpline do?');
+  expect(screen.getByText('Call the Women Helpline 181 [S1].')).toBeInTheDocument();
+  const sources = screen.getByRole('list', { name: 'Sources' });
+  const link = screen.getByRole('link', { name: 'Women Helpline 181 (WHL)' });
+  expect(sources).toContainElement(link);
+  expect(link).toHaveAttribute('href', 'https://missionshakti.wcd.gov.in/');
+  expect(link).toHaveAttribute('target', '_blank');
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  expect(screen.getByText('Bad link')).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Bad link' })).toBeNull();
+});
+
+test('answers without citations show no sources box', async () => {
+  api.sendMessage.mockResolvedValue({ data: { message: "I couldn't find this in SafeHer's verified sources.", emergency: false, conversationId: 'c1', grounded: false, citations: [] } });
+  await open('/chatbot');
+  await say('What is the capital of France?');
+  expect(screen.getByText(/couldn't find this/)).toBeInTheDocument();
+  expect(screen.queryByText('Sources')).toBeNull();
+});
+
 test('ordinary questions show no danger banner', async () => {
   api.sendMessage.mockResolvedValue({ data: { message: 'Sit near the driver.', emergency: false, conversationId: 'c1' } });
   await open('/chatbot');

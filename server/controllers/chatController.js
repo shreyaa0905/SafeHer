@@ -3,6 +3,7 @@ const ApiError=require('../utils/ApiError');
 const ai=require('../services/aiService');
 const {findPlaces}=require('../services/placesService');
 const {detectEmergency,EMERGENCY_REPLY}=require('../services/emergencyIntent');
+const rag=require('../services/ragService');
 
 const MAX_MESSAGES=20; //10 questions with their answers
 
@@ -17,8 +18,13 @@ const chat=async(req,res)=>{
   if (conversationId&&!session) {
     throw new ApiError(404,'CONVERSATION_NOT_FOUND','This conversation has expired. Please start a new one.');
   }
-  const answer=await ai.ask(message,session?.messages);
-  const messages=[{role:'user',content:message},{role:'assistant',content:answer}];
+  //RAG_ENABLED: answer only from the knowledge base, with citations. Otherwise exactly as before.
+  const useRag=rag.enabled();
+  const result=useRag?await rag.answer(message,session?.messages):{message:await ai.ask(message,session?.messages)};
+  const answer=result.message;
+  const reply={role:'assistant',content:answer};
+  if (useRag&&result.citations.length) reply.citations=result.citations;
+  const messages=[{role:'user',content:message},reply];
   let id=session?._id;
   if (id) {
     await ChatSession.updateOne({_id:id,user:req.userId},{
@@ -27,7 +33,8 @@ const chat=async(req,res)=>{
   } else {
     ({_id:id}=await ChatSession.create({user:req.userId,messages}));
   }
-  res.status(200).json({message:answer,emergency:false,conversationId:id});
+  const extra=useRag?{citations:result.citations,grounded:result.grounded}:{};
+  res.status(200).json({message:answer,emergency:false,conversationId:id,...extra});
 };
 
 const deleteConversation=async(req,res)=>{
