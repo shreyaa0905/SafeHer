@@ -1,6 +1,6 @@
 # SafeHer 2.0: Architecture Audit and Implementation Plan
 
-Status: **Phase 3 (knowledge base + basic RAG) complete on branch `phase-3-knowledge-base`, waiting for approval before Phase 4.** Phases 1 and 2 are merged.
+Status: **Phase 4 (evaluation + hybrid search) complete on branch `phase-4-eval-hybrid`, waiting for approval before Phase 5.** Phases 1 to 3 are merged.
 Written 22 Dec 2026 from the code on `main` at `41278a1`.
 
 This plan extends the existing app. It does not rebuild it.
@@ -20,7 +20,8 @@ Contents:
 11. [Phase 1 results: knowledge-base source list](#11-phase-1-results-knowledge-base-source-list)
 12. [Phase 2 results: AI foundation](#12-phase-2-results-ai-foundation)
 13. [Phase 3 results: knowledge base and basic RAG](#13-phase-3-results-knowledge-base-and-basic-rag)
-14. [Working rules for all phases](#14-working-rules-for-all-phases)
+14. [Phase 4 results: evaluation and hybrid search](#14-phase-4-results-evaluation-and-hybrid-search)
+15. [Working rules for all phases](#15-working-rules-for-all-phases)
 
 Marked **(verify)**: claims that depend on a free-tier policy or an outside API, to be checked when the phase that needs them starts.
 
@@ -621,7 +622,69 @@ New server tests: `rag` (11, retrieval mocked), `citations` (6), `knowledge-base
 
 ---
 
-## 14. Working rules for all phases
+## 14. Phase 4 results: evaluation and hybrid search
+
+Done on branch `phase-4-eval-hybrid`, 27 Dec 2026, on the dev database only (`safeher_dev`). No production database, Render, Vercel or Twilio was used. No new dependency.
+
+### Evaluation set and script
+
+- `server/knowledge/eval/questions.json`: 31 questions. 25 should be answered (18 standalone, 4 Hinglish, 3 follow-ups that come with the previous turn) and 6 should be refused (general knowledge, a recipe, theft law, passports, pepper spray brands, and a UK helpline that looks like the knowledge base but is not covered). Each answerable question lists its expected source files; any one counts as a hit.
+- `npm run kb:eval`: compares four configurations in one run (vector, vector + previous question, hybrid, hybrid + previous question). Metrics: top-3 hit rate, MRR@5, refusal accuracy of the score gate, and a threshold sweep from 0.70 to 0.86. The questions are embedded once in a single batched request and cached in the system temp folder, so later runs make no Gemini calls. `--generate=<config>` also asks Gemini for answers and reports citation validity (share of `[S#]` that point to a given source) and the share of citations that point to an expected source.
+
+### Results
+
+Retrieval (31 questions; no generation):
+
+| Configuration | Top-3 hit | MRR@5 | Standalone | Hinglish | Follow-up | Refusal acc. at 0.78 | Best threshold (refusal acc.) |
+|---|---|---|---|---|---|---|---|
+| **Vector only (Phase 3, baseline)** | 96.0% | 0.903 | 100% | 100% | 66.7% | 93.5% | 0.815 (96.8%) |
+| Vector + previous question | **100%** | **0.933** | 100% | 100% | **100%** | 93.5% | 0.815–0.83 (96.8%) |
+| Hybrid (vector + keyword, RRF k = 60) | 88.0% | 0.870 | 94.4% | 75.0% | 66.7% | 93.5% | 0.815 (96.8%) |
+| Hybrid + previous question | 92.0% | 0.930 | 94.4% | 75.0% | 100% | 93.5% | 0.815–0.83 (96.8%) |
+
+A hybrid variant with the keyword list at half weight gave the same numbers as plain hybrid. Keyword matching pulls in chunks that share words but not meaning: for "The police are not registering my complaint" it ranked the NCW complaints note above the FIR note, and Hinglish words rarely match English text.
+
+Generation (Gemini answers, `--generate`):
+
+| | Baseline: vector, 0.78 | Final: vector + previous question, 0.82 |
+|---|---|---|
+| Answer calls (errors) | 27 (2) | 26 (10) |
+| Answerable questions answered with a valid citation | 23 of 23 that got an answer | 16 of 16 that got an answer |
+| Questions to refuse that were refused | 6 of 6 (4 by the gate, 2 by the citation check) | 5 of 5 that got a result (all by the gate; q31 hit an error) |
+| Citation validity | 100% | 100% |
+| Citations to an expected source | 81.7% | 83.7% |
+
+Errors were Gemini HTTP 429 "quota exceeded" on the free key (both models), not retrieval failures. The final run was stopped there to save quota; it should be repeated when the quota resets.
+
+### Decisions (kept only what improved the numbers)
+
+| Change | Kept? | Why |
+|---|---|---|
+| Previous question added to the retrieval text for follow-ups | **Yes, default on** | Follow-up top-3 66.7% → 100%, MRR 0.903 → 0.933, no loss elsewhere. Only retrieval uses it; the model still sees just the new question plus the history. |
+| Keyword index `kb_text` + hybrid RRF | **Built, off by default** | Worse on this set (top-3 96% → 88%). Available with `RAG_SEARCH=hybrid` and still measured by `kb:eval`, so it can be re-checked as the knowledge base grows. If a search index slot is needed, `kb_text` can be dropped in Atlas. |
+| `RAG_MIN_SCORE` | **0.82 (was 0.78)** | Best refusal accuracy (96.8% vs 93.5%). Answerable questions scored 0.830 or more, questions to refuse 0.810 or less, except the UK helpline (0.846), which no threshold can separate; the citation check refused it in the baseline run. The margin is about 0.01 on each side, so it should be re-tuned when the set grows. |
+| Gate on the best vector score, then the top 5 chunks | **Yes** | This is what was measured. Phase 3 filtered each chunk by the threshold instead. |
+| LLM query rewriting or reranking | **Not tried** | Top-3 is already 100% with the previous question, so the extra Gemini call per question is not justified (and the quota is tight). |
+| Keyword-only retrieval when embedding fails | **Not added** | Keyword search scored worse; a failed embedding still returns the helpline refusal. |
+
+**Search indexes on the dev cluster:** `kb_vector` and `kb_text`, 2 of the 3 free slots.
+
+**Gemini usage in Phase 4:** 1 embedding request (31 questions plus follow-up variants, cached), 53 answer calls across the two generation runs (plus fallback attempts after errors).
+
+**Protected files.** None of the files listed as untouched in section 7 changed.
+
+### Tests (27 Dec 2026)
+
+| Suite | Before (Phase 3) | Now |
+|---|---|---|
+| Server | 123 | **130 passed, 0 failed** |
+| Client | 40 | **40 passed, 0 failed** |
+
+New server tests: follow-up retrieval text, the best-score gate, hybrid fusion and the keyword fallback, the RRF formula, the keyword index definition, the evaluation metrics, and checks on the evaluation set itself.
+
+---
+
+## 15. Working rules for all phases
 
 1. Do not rewrite the app unnecessarily or remove working features without approval.
 2. Never expose credentials, API keys, passwords, connection strings or full phone numbers.

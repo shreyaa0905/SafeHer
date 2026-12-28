@@ -6,7 +6,8 @@ const t = require('./helpers'); // installs the Gemini stub; no database needed 
 const { parseFrontMatter, validateMeta, splitSections, splitLong, chunkDocument, REQUIRED } = require('../services/kbChunker');
 const { loadSources } = require('../scripts/kb-ingest');
 const { checkDevTarget, databaseName } = require('../scripts/kbDevDb');
-const { definition } = require('../scripts/kb-indexes');
+const { definition, textDefinition } = require('../scripts/kb-indexes');
+const { rankOf, sweep, CONFIGS } = require('../scripts/kb-eval');
 const gemini = require('../services/geminiClient');
 
 const SOURCES = path.join(__dirname, '..', 'knowledge', 'sources');
@@ -112,4 +113,41 @@ test('embeddings: model and size from the environment, batched, no SDK retries',
   t.ai.embed = (texts) => texts.map(() => [1, 2, 3]);
   await assert.rejects(gemini.embed({ texts: ['x'], taskType: 'RETRIEVAL_QUERY' }), /unexpected embedding response/);
   t.ai.embed = null;
+});
+
+test('the keyword index covers text, title and header with English stemming', () => {
+  const { mappings } = textDefinition();
+  assert.equal(mappings.dynamic, false);
+  assert.deepEqual(Object.keys(mappings.fields).sort(), ['header', 'text', 'title']);
+  assert.ok(Object.values(mappings.fields).every((f) => f.type === 'string' && f.analyzer === 'lucene.english'));
+});
+
+test('evaluation metrics: rank of the first expected source and the threshold sweep', () => {
+  const ranked = ['x', 'y', 'want', 'want', 'z', 'want'].map((slug) => ({ slug }));
+  assert.equal(rankOf(ranked, ['want']), 3);
+  assert.equal(rankOf(ranked, ['none']), null);
+  assert.equal(rankOf([...Array(5)].map(() => ({ slug: 'x' })).concat({ slug: 'want' }), ['want']), null, 'only the top 5 count');
+  const rows = [
+    { item: { answerable: true }, best: 0.85 }, { item: { answerable: true }, best: 0.83 },
+    { item: { answerable: false }, best: 0.80 }, { item: { answerable: false }, best: 0.75 }
+  ];
+  const result = sweep(rows);
+  assert.equal(result.top, 1);
+  assert.deepEqual(result.range, [0.805, 0.83]);
+  assert.ok(result.chosen >= 0.805 && result.chosen <= 0.83);
+  assert.deepEqual(Object.keys(CONFIGS), ['vector', 'vector+prev', 'hybrid', 'hybrid+prev']);
+});
+
+test('the evaluation set is well formed', () => {
+  const { items } = require('../knowledge/eval/questions.json');
+  const slugs = new Set(fs.readdirSync(SOURCES).map((f) => f.replace(/\.md$/, '')));
+  assert.ok(items.length >= 30);
+  assert.ok(items.filter((i) => !i.answerable).length >= 5);
+  for (const kind of ['hinglish', 'follow-up']) assert.ok(items.some((i) => i.kind === kind), kind);
+  assert.equal(new Set(items.map((i) => i.id)).size, items.length, 'unique ids');
+  for (const item of items) {
+    assert.equal(item.answerable, item.expected.length > 0, item.id);
+    for (const slug of item.expected) assert.ok(slugs.has(slug), `${item.id}: ${slug}`);
+    if (item.kind === 'follow-up') assert.equal(item.history?.[0]?.role, 'user', item.id);
+  }
 });

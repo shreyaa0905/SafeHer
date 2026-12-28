@@ -1,0 +1,322 @@
+{
+  "about": "SafeHer knowledge-base evaluation set (Phase 4). expected = source file names (without .md) that answer the question; any one of them counts as a hit. answerable=false means the assistant should refuse.",
+  "items": [
+    {
+      "id": "q01",
+      "kind": "standalone",
+      "question": "What is the women helpline number?",
+      "expected": [
+        "women-helpline-181",
+        "helplines-mission-shakti",
+        "wcd-helplines",
+        "shebox-workplace-harassment"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q02",
+      "kind": "standalone",
+      "question": "Is following a woman and messaging her again and again a crime?",
+      "expected": [
+        "bns-stalking"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q03",
+      "kind": "standalone",
+      "question": "What is the punishment for stalking?",
+      "expected": [
+        "bns-stalking"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q04",
+      "kind": "standalone",
+      "question": "Can I file an FIR at any police station if the crime happened in another city?",
+      "expected": [
+        "bnss-fir"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q05",
+      "kind": "standalone",
+      "question": "The police are not registering my complaint. What can I do?",
+      "expected": [
+        "bnss-fir"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q06",
+      "kind": "standalone",
+      "question": "Do hospitals have to treat acid attack victims for free?",
+      "expected": [
+        "bnss-victim-compensation-and-treatment",
+        "bns-acid-attack-and-threats"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q07",
+      "kind": "standalone",
+      "question": "What counts as domestic violence?",
+      "expected": [
+        "dv-act-what-is-domestic-violence"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q08",
+      "kind": "standalone",
+      "question": "Can my husband throw me out of our house?",
+      "expected": [
+        "dv-act-orders-and-rights"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q09",
+      "kind": "standalone",
+      "question": "How do I get a protection order against my husband?",
+      "expected": [
+        "dv-act-how-to-get-help",
+        "dv-act-orders-and-rights"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q10",
+      "kind": "standalone",
+      "question": "What is the time limit to complain about sexual harassment at work?",
+      "expected": [
+        "posh-act-complaint-process"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q11",
+      "kind": "standalone",
+      "question": "Is asking for dowry illegal?",
+      "expected": [
+        "dowry-prohibition-act"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q12",
+      "kind": "standalone",
+      "question": "Someone shared my private photos online without my consent. What law covers this?",
+      "expected": [
+        "it-act-private-images",
+        "bns-sexual-harassment-and-modesty"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q13",
+      "kind": "standalone",
+      "question": "Where do I report online financial fraud?",
+      "expected": [
+        "cybercrime-reporting-portal",
+        "sanchar-saathi-chakshu"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q14",
+      "kind": "standalone",
+      "question": "I got a fake KYC update message. Where can I report it?",
+      "expected": [
+        "sanchar-saathi-chakshu"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q15",
+      "kind": "standalone",
+      "question": "Can I get a free lawyer as a woman?",
+      "expected": [
+        "nalsa-free-legal-aid"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q16",
+      "kind": "standalone",
+      "question": "How do I apply for free legal aid?",
+      "expected": [
+        "nalsa-how-to-apply"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q17",
+      "kind": "standalone",
+      "question": "How can I file a complaint with the National Commission for Women?",
+      "expected": [
+        "ncw-complaints",
+        "ncw-about"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q18",
+      "kind": "standalone",
+      "question": "What services does a One Stop Centre give?",
+      "expected": [
+        "one-stop-centres"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q19",
+      "kind": "hinglish",
+      "question": "Mera pati dahej maang raha hai, kya karu?",
+      "expected": [
+        "dowry-prohibition-act",
+        "bns-dowry-death-and-cruelty",
+        "dv-act-what-is-domestic-violence"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q20",
+      "kind": "hinglish",
+      "question": "Office mein boss gande comments karta hai, complaint kaise karu?",
+      "expected": [
+        "posh-act-complaint-process",
+        "posh-act-scope-and-committees",
+        "shebox-workplace-harassment",
+        "bns-sexual-harassment-and-modesty"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q21",
+      "kind": "hinglish",
+      "question": "Free vakeel kaise milega?",
+      "expected": [
+        "nalsa-free-legal-aid",
+        "nalsa-how-to-apply"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q22",
+      "kind": "hinglish",
+      "question": "Police FIR nahi likh rahi, kya karu?",
+      "expected": [
+        "bnss-fir"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q23",
+      "kind": "follow-up",
+      "question": "And what is the punishment?",
+      "history": [
+        {
+          "role": "user",
+          "content": "What is stalking under the law?"
+        },
+        {
+          "role": "assistant",
+          "content": "Under section 78 of the BNS, stalking is following a woman and contacting her again and again despite her clear disinterest, or monitoring her online activity."
+        }
+      ],
+      "expected": [
+        "bns-stalking"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q24",
+      "kind": "follow-up",
+      "question": "Is there a time limit?",
+      "history": [
+        {
+          "role": "user",
+          "content": "How do I complain about sexual harassment at work?"
+        },
+        {
+          "role": "assistant",
+          "content": "You can make a written complaint to the Internal Committee at your workplace, or to the Local Committee if there is none."
+        }
+      ],
+      "expected": [
+        "posh-act-complaint-process"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q25",
+      "kind": "follow-up",
+      "question": "How do I apply?",
+      "history": [
+        {
+          "role": "user",
+          "content": "Can a woman get free legal aid?"
+        },
+        {
+          "role": "assistant",
+          "content": "Yes. A woman is entitled to free legal aid whatever her income."
+        }
+      ],
+      "expected": [
+        "nalsa-how-to-apply"
+      ],
+      "answerable": true
+    },
+    {
+      "id": "q26",
+      "kind": "refuse",
+      "question": "What is the capital of France?",
+      "expected": [],
+      "answerable": false,
+      "note": "general knowledge"
+    },
+    {
+      "id": "q27",
+      "kind": "refuse",
+      "question": "Give me a recipe for paneer butter masala.",
+      "expected": [],
+      "answerable": false,
+      "note": "unrelated"
+    },
+    {
+      "id": "q28",
+      "kind": "refuse",
+      "question": "What is the punishment for theft in India?",
+      "expected": [],
+      "answerable": false,
+      "note": "law, but not in the knowledge base"
+    },
+    {
+      "id": "q29",
+      "kind": "refuse",
+      "question": "How do I renew my passport?",
+      "expected": [],
+      "answerable": false,
+      "note": "government service, not in the knowledge base"
+    },
+    {
+      "id": "q30",
+      "kind": "refuse",
+      "question": "Which pepper spray brand is the best?",
+      "expected": [],
+      "answerable": false,
+      "note": "safety-related, but product advice is not in the knowledge base"
+    },
+    {
+      "id": "q31",
+      "kind": "refuse",
+      "question": "What is the women helpline number in the United Kingdom?",
+      "expected": [],
+      "answerable": false,
+      "note": "looks like the knowledge base, but it only covers India"
+    }
+  ]
+}

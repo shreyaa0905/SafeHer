@@ -9,7 +9,8 @@
     "check": "node scripts/check-services.js",
     "test": "node --test --test-concurrency=3 \"test/*.test.js\"",
     "kb:ingest": "node scripts/kb-ingest.js",
-    "kb:indexes": "node scripts/kb-indexes.js"
+    "kb:indexes": "node scripts/kb-indexes.js",
+    "kb:eval": "node scripts/kb-eval.js"
   },
   "keywords": [],
   "author": "",
