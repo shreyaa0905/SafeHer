@@ -22,7 +22,7 @@ const EMERGENCY_MODULES = [
 
 const AI_FILES = ['services/aiService.js', 'services/geminiClient.js', 'services/aiBudget.js', 'models/AiUsage.js',
   'services/ragService.js', 'services/citationCheck.js', 'services/kbChunker.js',
-  'models/KnowledgeChunk.js', 'models/KnowledgeDocument.js']
+  'models/KnowledgeChunk.js', 'models/KnowledgeDocument.js', 'services/reportIntelligence.js']
   .map((f) => path.join(ROOT, f));
 // Forward slashes on every system, so messages and expectations match on Windows and Linux
 const rel = (file) => path.relative(ROOT, file).split(path.sep).join('/');

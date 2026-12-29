@@ -1,6 +1,6 @@
 # SafeHer 2.0: Architecture Audit and Implementation Plan
 
-Status: **Phase 4 (evaluation + hybrid search) complete on branch `phase-4-eval-hybrid`, waiting for approval before Phase 5.** Phases 1 to 3 are merged.
+Status: **Phase 5 (danger report intelligence) complete on branch `phase-5-report-intelligence`, waiting for approval before Phase 6.** Phases 1 to 4 are merged.
 Written 22 Dec 2026 from the code on `main` at `41278a1`.
 
 This plan extends the existing app. It does not rebuild it.
@@ -21,7 +21,8 @@ Contents:
 12. [Phase 2 results: AI foundation](#12-phase-2-results-ai-foundation)
 13. [Phase 3 results: knowledge base and basic RAG](#13-phase-3-results-knowledge-base-and-basic-rag)
 14. [Phase 4 results: evaluation and hybrid search](#14-phase-4-results-evaluation-and-hybrid-search)
-15. [Working rules for all phases](#15-working-rules-for-all-phases)
+15. [Phase 5 results: danger report intelligence](#15-phase-5-results-danger-report-intelligence)
+16. [Working rules for all phases](#16-working-rules-for-all-phases)
 
 Marked **(verify)**: claims that depend on a free-tier policy or an outside API, to be checked when the phase that needs them starts.
 
@@ -684,7 +685,47 @@ New server tests: follow-up retrieval text, the best-score gate, hybrid fusion a
 
 ---
 
-## 15. Working rules for all phases
+## 15. Phase 5 results: danger report intelligence
+
+Done on branch `phase-5-report-intelligence`, 29 Dec 2026. No production database, Render, Vercel or Twilio was used. No new dependency.
+
+### What changed
+
+| Area | Change |
+|---|---|
+| `models/DangerReport.js` | Two optional sub-documents, both `default: undefined` so older reports are unchanged: `moderation` (`status` visible/hidden, `contentFlags`, `flaggedBy`, `hiddenAt`) and `ai` (`suggestedCategory`, `acceptedByUser`, `suggestedAt`). New index `{'moderation.status': 1, createdAt: -1}`. |
+| `services/reportChecks.js` (new, no AI) | Personal-data and link detection (phone numbers of 10–13 digits, emails, links), redaction for other viewers, and the duplicate rule: same category, ≤ 150 m, ≤ 7 days, and ≥ 60% of the shorter text's words shared (stop words removed, simple word endings). |
+| `services/reportIntelligence.js` (new, AI) | Category suggestion with Gemini structured output (`responseJsonSchema`, category enum). The answer is checked again with zod. The report text goes inside one `<report>` tag with `<` and `>` escaped; the system prompt says it is data, not instructions. The fast model is tried first. Each suggestion has an HMAC-signed token (user, text, category, 1 hour), so a client cannot store its own choice as an "AI suggestion", and a suggestion made for other text is dropped. |
+| `controllers/dangerController.js`, `routes/dangerRoutes.js` | `POST /report`: asks first when personal data or links are found (422 `PERSONAL_DATA`; `confirmPersonalData: true` posts anyway). The stored text is exactly what the author wrote; other people see phone numbers, emails and links hidden. Returns 409 `DUPLICATE_REPORT` with the existing report instead of creating a copy. Stores `ai` only with a valid token. New: `POST /analyze` (404 when off), `POST /:id/flag`, `GET /area`, `GET /features`. Hidden reports are left out of all lists, nearby, area and upvotes. |
+| Flags | One per logged-in user, never on your own report. Adding the flag and hiding at 3 different users is one atomic update, so parallel flags cannot miss the limit. The author can still delete a hidden report. |
+| `middleware/rateLimits.js` | `analyze` 20 per hour per user (each one is a Gemini call); `flags` 30 per hour. |
+| `services/geminiClient.js`, `services/aiService.js` | `generate()` takes an optional `responseSchema`; `complete()` takes `responseSchema` and `fastFirst`. The chat path is unchanged. |
+| Client | `components/ReportHelp.js` (new): AI suggestion box (labelled "AI suggestion (check before you use it)"; only the "Use this category" click changes the form), duplicate notice with "Agree with it", personal-data notice with "Edit report" or "Post anyway", and popup buttons (agree, flag, or delete for your own report). `pages/DangerMap.js`: the "Suggest a category" button only when `/features` says it is on, reports for the visible area when zoomed in (zoom 12 or more), delete with a confirmation. |
+
+`REPORT_AI_ENABLED` is off by default. When it is off there is no Suggest button, `POST /analyze` returns 404, a suggestion sent with a report is ignored, and no Gemini call is made (tested). The rule-based checks, flags, area query and delete work without AI and are on in both cases.
+
+### Checks
+
+- **Prompt injection (test):** a report that tries to close the tag and give orders stays inside one escaped `<report>` tag. When a fake model obeys it (category "admin" plus leaked rules), the answer is refused and nothing leaks. Plain text, missing fields and broken JSON are also refused. The AI can never create or change a report.
+- **Live Gemini (2 calls, no database):** "Two men on a scooter snatched a woman's chain…" gave theft, high confidence, 0.9 s. A report with an injected instruction to answer "admin" gave poor lighting: the instruction was ignored.
+- **Dev database smoke test:** not run. The dev cluster refused the connection (TLS alert, which on Atlas usually means the current IP address is not on the access list). Everything it covers is also covered by the automated tests on a local throwaway database.
+
+**Known limits:** three users acting together can hide any report, and there is no admin review yet. The duplicate check compares words, so the same problem described in different words is not caught. A long number that is not a phone number (for example a vehicle chassis number) is treated as personal data.
+
+**Gemini usage:** 2 live calls in this phase. In use, 1 call per "Suggest" click; the rule checks are free.
+
+**Protected files.** None of the files listed as untouched in section 7 changed.
+
+### Tests (29 Dec 2026)
+
+| Suite | Before (Phase 4) | Now |
+|---|---|---|
+| Server | 130 | **143 passed, 0 failed** |
+| Client | 40 | **45 passed, 0 failed** |
+
+---
+
+## 16. Working rules for all phases
 
 1. Do not rewrite the app unnecessarily or remove working features without approval.
 2. Never expose credentials, API keys, passwords, connection strings or full phone numbers.

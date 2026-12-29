@@ -46,12 +46,14 @@ const toContents = (history, message) => [
 // The time limit is enforced here with an AbortSignal only. Do not set
 // httpOptions.timeout: the SDK sends it to Gemini as a server-side deadline,
 // and Gemini rejects any deadline under 10 s with 400 INVALID_ARGUMENT.
-const generate = async ({ model, systemInstruction, history = [], message, timeoutMs }) => {
+// responseSchema (a JSON Schema) asks for structured output: the answer is JSON text.
+const generate = async ({ model, systemInstruction, history = [], message, timeoutMs, responseSchema }) => {
   const result = await getClient().models.generateContent({
     model,
     contents: toContents(history, message),
     config: {
       systemInstruction,
+      ...(responseSchema ? { responseMimeType: 'application/json', responseJsonSchema: responseSchema } : {}),
       httpOptions: { retryOptions: { attempts: 1 } },
       abortSignal: AbortSignal.timeout(timeoutMs)
     }
