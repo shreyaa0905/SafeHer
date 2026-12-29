@@ -36,12 +36,15 @@ the user to use the "Find nearby" buttons in this chat, or to call 112.
 You are NOT a replacement for emergency services.`;
 
 // Main model, then the fallback model. No budget check: callers take the budget.
-const complete = async ({ systemInstruction, history = [], message }) => {
+// fastFirst: short tasks (such as a category suggestion) try the fast model first.
+const complete = async ({ systemInstruction, history = [], message, responseSchema, fastFirst = false }) => {
   const { chat, fallback } = gemini.models();
-  const tries = [[chat, TIMEOUT_MS.chat], [fallback, TIMEOUT_MS.fallback]];
+  const tries = fastFirst
+    ? [[fallback, TIMEOUT_MS.chat], [chat, TIMEOUT_MS.chat]]
+    : [[chat, TIMEOUT_MS.chat], [fallback, TIMEOUT_MS.fallback]];
   for (const [model, timeoutMs] of tries) {
     try {
-      const text = await gemini.generate({ model, systemInstruction, history, message, timeoutMs });
+      const text = await gemini.generate({ model, systemInstruction, history, message, timeoutMs, responseSchema });
       return text.slice(0, 8000);
     } catch (error) {
       console.error(`AI request to ${model} failed: ${safeError(error)}`);

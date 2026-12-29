@@ -4,9 +4,9 @@ import {
   FiArrowLeft,
   FiMapPin,
   FiAlertTriangle,
-  FiThumbsUp,
   FiX,
-  FiPlus
+  FiPlus,
+  FiCpu
 } from 'react-icons/fi';
 import {
   MapContainer,
@@ -21,7 +21,18 @@ import 'leaflet/dist/leaflet.css';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
-import { getAllReports, createReport, upvoteReport, errorMessage } from '../services/api';
+import {
+  getAllReports,
+  getAreaReports,
+  getReportFeatures,
+  createReport,
+  upvoteReport,
+  flagReport,
+  deleteReport,
+  analyzeReport,
+  errorMessage
+} from '../services/api';
+import { SuggestionBox, DuplicateNotice, PersonalDataNotice, ReportActions, mergeReports } from '../components/ReportHelp';
 import { getPosition } from '../utils/geolocation';
 
 delete L.Icon.Default.prototype._getIconUrl;
@@ -61,6 +72,27 @@ const MapClickHandler = ({ onSelect }) => {
   return null;
 };
 
+// Adds reports for the visible map area, so older reports appear where the user looks.
+// Only when zoomed in far enough for the area to be small.
+const AREA_ZOOM = 12;
+const wrapLng = (lng) => ((((lng + 180) % 360) + 360) % 360) - 180;
+const AreaLoader = ({ onArea }) => {
+  const map = useMapEvents({
+    moveend: () => {
+      if (map.getZoom() < AREA_ZOOM) return;
+      const b = map.getBounds();
+      const wide = b.getEast() - b.getWest() >= 360;
+      onArea({
+        minLat: Math.max(-90, b.getSouth()),
+        maxLat: Math.min(90, b.getNorth()),
+        minLng: wide ? -180 : wrapLng(b.getWest()),
+        maxLng: wide ? 180 : wrapLng(b.getEast())
+      });
+    }
+  });
+  return null;
+};
+
 // Shown until the real location is known: the whole country, not a random village.
 const INDIA = [20.5937, 78.9629];
 
@@ -95,16 +127,19 @@ const DangerMap = () => {
   const [paging, setPaging] = useState({ page: 0, total: 0, hasMore: false });
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  // AI category suggestion (REPORT_AI_ENABLED on the server)
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [suggestion, setSuggestion] = useState(null);
+  const [suggesting, setSuggesting] = useState(false);
+  // answers from the rule-based checks when submitting
+  const [duplicate, setDuplicate] = useState(null);
+  const [personalData, setPersonalData] = useState(null);
 
   const fetchReports = useCallback(async (page = 1) => {
     try {
       const res = await getAllReports(page);
       setPaging(res.data.pagination);
-      setReports((prev) => {
-        if (page === 1) return res.data.reports;
-        const known = new Set(prev.map((r) => r._id));
-        return [...prev, ...res.data.reports.filter((r) => !known.has(r._id))];
-      });
+      setReports((prev) => (page === 1 ? res.data.reports : mergeReports(prev, res.data.reports)));
     } catch (err) {
       setError(errorMessage(err, 'Could not load reports'));
     }
@@ -114,15 +149,34 @@ const DangerMap = () => {
   useEffect(() => {
     let mounted = true;
     fetchReports();
+    getReportFeatures()
+      .then((res) => { if (mounted) setAiEnabled(res.data.aiSuggestions === true); })
+      .catch(() => {});
     getPosition().then((pos) => {
       if (mounted && pos) setUserLoc([pos.latitude, pos.longitude]);
     });
     return () => { mounted = false; };
   }, [fetchReports]);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const loadArea = useCallback(async (bounds) => {
+    try {
+      const res = await getAreaReports(bounds);
+      setReports((prev) => mergeReports(prev, res.data.reports));
+    } catch {
+      // the reports already loaded stay on the map
+    }
+  }, []);
 
+  const resetForm = () => {
+    setShowForm(false);
+    setSelectedLoc(null);
+    setSuggestion(null);
+    setDuplicate(null);
+    setPersonalData(null);
+    setFormData({ category: 'harassment', description: '', address: '' });
+  };
+
+  const submitReport = async ({ confirmPersonalData = false } = {}) => {
     if (!selectedLoc) {
       setError('Tap on the map to select a location');
       return;
@@ -130,31 +184,84 @@ const DangerMap = () => {
 
     if (busy) return;
     setError('');
+    setDuplicate(null);
+    setPersonalData(null);
     setBusy(true);
 
     try {
       await createReport({
         ...formData,
         latitude: selectedLoc.lat,
-        longitude: selectedLoc.lng
+        longitude: selectedLoc.lng,
+        ...(confirmPersonalData ? { confirmPersonalData: true } : {}),
+        // sent back with its signed token; the server stores it apart from the report
+        ...(suggestion && suggestion.forDescription === formData.description
+          ? { aiSuggestion: { category: suggestion.category, token: suggestion.token } }
+          : {})
       });
 
       setMessage('Report submitted!');
-      setShowForm(false);
-      setSelectedLoc(null);
-      setFormData({
-        category: 'harassment',
-        description: '',
-        address: ''
-      });
-
+      resetForm();
       fetchReports();
 
       setTimeout(() => setMessage(''), 3000);
     } catch (err) {
-      setError(errorMessage(err, 'Failed to submit'));
+      const data = err.response?.data;
+      if (data?.code === 'DUPLICATE_REPORT' && data.existing) setDuplicate(data.existing);
+      else if (data?.code === 'PERSONAL_DATA') setPersonalData(data.found || []);
+      else setError(errorMessage(err, 'Failed to submit'));
     }
     setBusy(false);
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    submitReport();
+  };
+
+  const handleSuggest = async () => {
+    if (suggesting) return;
+    const description = formData.description;
+    setError('');
+    setSuggesting(true);
+    try {
+      const res = await analyzeReport(description);
+      setSuggestion({ ...res.data.suggestion, forDescription: description });
+    } catch (err) {
+      setError(errorMessage(err, 'No suggestion right now. Please choose a category yourself.'));
+    }
+    setSuggesting(false);
+  };
+
+  const handleFlag = async (id) => {
+    setError('');
+    try {
+      const res = await flagReport(id);
+      setReports((prev) => (res.data.hidden
+        ? prev.filter((r) => r._id !== id)
+        : prev.map((r) => (r._id === id ? { ...r, hasFlagged: true } : r))));
+      setMessage(res.data.message);
+      setTimeout(() => setMessage(''), 3000);
+    } catch (err) {
+      if (err.response?.data?.code === 'ALREADY_FLAGGED') {
+        setReports((prev) => prev.map((r) => (r._id === id ? { ...r, hasFlagged: true } : r)));
+      }
+      setError(errorMessage(err, 'Could not flag this report'));
+    }
+  };
+
+  const handleDelete = async (id) => {
+    if (!window.confirm('Delete your report? This cannot be undone.')) return;
+    setError('');
+    try {
+      await deleteReport(id);
+      setReports((prev) => prev.filter((r) => r._id !== id));
+      setPaging((prev) => ({ ...prev, total: Math.max(0, prev.total - 1) }));
+      setMessage('Report deleted');
+      setTimeout(() => setMessage(''), 3000);
+    } catch (err) {
+      setError(errorMessage(err, 'Could not delete this report'));
+    }
   };
 
   const handleUpvote = async (id) => {
@@ -163,9 +270,22 @@ const DangerMap = () => {
     try {
       const res = await upvoteReport(id);
       mark({ upvotes: res.data.upvotes, hasUpvoted: true });
+      return true;
     } catch (err) {
-      if (err.response?.data?.code === 'ALREADY_UPVOTED') mark({ hasUpvoted: true });
+      if (err.response?.data?.code === 'ALREADY_UPVOTED') {
+        mark({ hasUpvoted: true });
+        return true;
+      }
       setError(errorMessage(err, 'Could not upvote this report'));
+      return false;
+    }
+  };
+
+  const agreeWithDuplicate = async () => {
+    if (await handleUpvote(duplicate._id)) {
+      setMessage('Thank you. Your agreement was added to the existing report.');
+      setTimeout(() => setMessage(''), 3000);
+      resetForm();
     }
   };
 
@@ -203,6 +323,8 @@ const DangerMap = () => {
           />
 
           <MapRecenter position={userLoc} />
+
+          <AreaLoader onArea={loadArea} />
 
           <MapClickHandler
             onSelect={(loc) => showForm && setSelectedLoc(loc)}
@@ -246,6 +368,12 @@ const DangerMap = () => {
                     {report.description}
                   </p>
 
+                  {report.detailsHidden && (
+                    <p style={{ fontSize: '11px', color: '#9CA3AF', marginBottom: '6px' }}>
+                      Personal details hidden
+                    </p>
+                  )}
+
                   {report.location.address && (
                     <p
                       style={{
@@ -258,13 +386,12 @@ const DangerMap = () => {
                     </p>
                   )}
 
-                  <button
-                    onClick={() => handleUpvote(report._id)}
-                    style={styles.upvoteBtn}
-                    disabled={report.hasUpvoted}
-                  >
-                    <FiThumbsUp size={11} /> {report.upvotes} agree
-                  </button>
+                  <ReportActions
+                    report={report}
+                    onUpvote={handleUpvote}
+                    onFlag={handleFlag}
+                    onDelete={handleDelete}
+                  />
                 </div>
               </Popup>
             </Marker>
@@ -327,10 +454,8 @@ const DangerMap = () => {
             </p>
 
             <button
-              onClick={() => {
-                setShowForm(false);
-                setSelectedLoc(null);
-              }}
+              onClick={resetForm}
+              aria-label="Close the report form"
               style={{
                 background: 'transparent',
                 padding: '4px',
@@ -399,15 +524,37 @@ const DangerMap = () => {
                 placeholder="What happened here?"
                 maxLength={500}
                 value={formData.description}
-                onChange={(e) =>
+                onChange={(e) => {
+                  setPersonalData(null);
+                  setDuplicate(null);
                   setFormData({
                     ...formData,
                     description: e.target.value
-                  })
-                }
+                  });
+                }}
                 required
               />
+              {aiEnabled && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handleSuggest}
+                  disabled={suggesting || formData.description.trim().length < 3}
+                  style={{ marginTop: '6px', width: 'auto', padding: '6px 12px', fontSize: 'var(--font-xs)' }}
+                >
+                  <FiCpu size={13} /> {suggesting ? 'Suggesting…' : 'Suggest a category'}
+                </button>
+              )}
             </div>
+
+            {suggestion && suggestion.forDescription === formData.description && (
+              <SuggestionBox
+                suggestion={suggestion}
+                currentCategory={formData.category}
+                onUse={() => setFormData({ ...formData, category: suggestion.category })}
+                onDismiss={() => setSuggestion(null)}
+              />
+            )}
 
             <div className="input-group">
               <label className="input-label">Address (optional)</label>
@@ -426,6 +573,18 @@ const DangerMap = () => {
                 }
               />
             </div>
+
+            {duplicate && (
+              <DuplicateNotice existing={duplicate} onAgree={agreeWithDuplicate} onCancel={() => setDuplicate(null)} />
+            )}
+
+            {personalData && (
+              <PersonalDataNotice
+                found={personalData}
+                onConfirm={() => submitReport({ confirmPersonalData: true })}
+                onEdit={() => setPersonalData(null)}
+              />
+            )}
 
             <button type="submit" className="btn-primary" disabled={busy}>
               <FiAlertTriangle size={15} />
@@ -527,20 +686,6 @@ const styles = {
     background: 'var(--color-gray-lighter)',
     borderRadius: 'var(--radius-sm)',
     marginBottom: 'var(--space-md)'
-  },
-  upvoteBtn: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: '4px',
-    background: '#FFF0F3',
-    color: 'var(--color-accent)',
-    border: 'none',
-    padding: '4px 10px',
-    borderRadius: 'var(--radius-sm)',
-    fontSize: '12px',
-    fontWeight: '600',
-    cursor: 'pointer',
-    width: 'auto'
   },
   statsRow: {
     display: 'grid',

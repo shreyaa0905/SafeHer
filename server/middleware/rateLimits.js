@@ -42,6 +42,9 @@ const createRateLimits = () => {
     ],
     places: limiter(MINUTE, 10, user, 'Too many searches. In an emergency call 112.'),
     reports: limiter(60 * MINUTE, 15, user, 'You have submitted too many reports. Please try again later.'),
+    // each click is one Gemini call
+    analyze: limiter(60 * MINUTE, 20, user, 'Too many suggestions requested. Please choose a category yourself.'),
+    flags: limiter(60 * MINUTE, 30, user, 'Too many flags. Please try again later.'),
     contacts: limiter(60 * MINUTE, 30, user, 'Too many contact changes. Please try again later.'),
     journeys: limiter(60 * MINUTE, 20, user, 'Too many journeys started. Please try again later.'),
     general: limiter(MINUTE, 120, user, 'Too many requests. Please slow down.')

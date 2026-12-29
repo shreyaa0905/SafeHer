@@ -92,6 +92,10 @@ export const getAllReports=(page=1,limit=200)=>API.get('/danger/all',{params:{pa
 export const getNearbyReports=(latitude,longitude)=>API.get('/danger/nearby',{params:{latitude,longitude}});
 export const upvoteReport=(id)=>API.put(`/danger/upvote/${id}`);
 export const deleteReport=(id)=>API.delete(`/danger/${id}`);
+export const flagReport=(id)=>API.post(`/danger/${id}/flag`);
+export const getAreaReports=(bounds)=>API.get('/danger/area',{params:bounds});
+export const getReportFeatures=()=>API.get('/danger/features');
+export const analyzeReport=(description)=>API.post('/danger/analyze',{description});
 
 //SAFE JOURNEY
 export const startJourney=(data)=>API.post('/journey/start',data);
